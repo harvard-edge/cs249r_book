@@ -259,10 +259,10 @@ def selection():
     ax.plot(ns, [-4.50899085e-17, 0.5641895835, 1.029375373, 1.423600306, 1.765991393, 2.069668828, 2.343733465], 'o-', color=C['danger'], lw=2.4, ms=7)
     na = np.array(sorted({2: 1.177410023, 4: 1.665109222, 8: 2.03933398, 16: 2.354820045, 32: 2.632768848, 64: 2.884053773}))
     ax.plot(na, [1.177410023, 1.665109222, 2.03933398, 2.354820045, 2.632768848, 2.884053773], '--', color=C['neutral'], lw=1.8)
-    ax.text(24, 2.75, 'asymptote √(2 ln N)', color=C['neutral'], fontsize=12, ha='right', va='bottom')
+    ax.text(12, 2.45, 'asymptote √(2 ln N)', color=C['neutral'], fontsize=12, ha='right', va='bottom')
     small, large = (4, 64)
     for n, key in ((small, 'sel_shift_small'), (large, 'sel_shift_large')):
-        ax.annotate(f"{ {4: '1.0', 64: '2.3'}[n]}σ at N = {n}", (n, {4: 1.029375373, 64: 2.343733465}[n]), xytext=(6, -18) if n == small else (-4, -40), textcoords='offset points', fontsize=12, fontweight='bold', color=C['danger'], ha='left' if n == small else 'right')
+        ax.annotate(f"{ {4: '1.0', 64: '2.3'}[n]}σ at N = {n}", (n, {4: 1.029375373, 64: 2.343733465}[n]), xytext=(4, -31) if n == small else (-4, -59), textcoords='offset points', fontsize=12, fontweight='bold', color=C['danger'], ha='left' if n == small else 'right')
     ax.set_xscale('log', base=2)
     ax.set_xticks(ns)
     ax.set_xticklabels([str(n) for n in ns])

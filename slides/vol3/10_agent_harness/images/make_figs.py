@@ -192,8 +192,8 @@ def turn():
         if k >= 2:
             s.num(465, 90 + dy, 2)
             s.rect(465, 184 + dy, 295 if k >= 4 else 160 if k == 2 else 295, 24, 'tool', rx=4)
-            s.text(475, 234 + dy, 'reserve, register,', 20, ROLE['tool'][2], anchor='start')
-            s.text(475, 258 + dy, 'then send the test', 20, ROLE['tool'][2], anchor='start')
+            s.text(475, 229 + dy, 'reserve, register,', 20, ROLE['tool'][2], anchor='start')
+            s.text(475, 251 + dy, 'then send the test', 20, ROLE['tool'][2], anchor='start')
         if k >= 3:
             s.num(610, 290 + dy, 3, RED)
             s.text(600, 320 + dy, 'pause: stop admitting,', 20, ROLE['fault'][2], anchor='end')

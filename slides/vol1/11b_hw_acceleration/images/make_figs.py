@@ -429,8 +429,8 @@ def layertile_cost_svg(step):
     write_svg(f'layertile_cost_step{step}.svg', parts)
 for k in (1, 2, 3):
     layertile_cost_svg(k)
-tile_rows = [('No reuse', 0.5, 'danger', '0.5'), ('128 × 128 tiles', 64.0, 'memory', '64'), ('256 × 128 tiles', 85.33333333, 'memory', '85'), ('Load each once', 1365.333333, 'compute', '1,365')]
-logbars(out / 'tileintensity.svg', tile_rows, [(1, '1'), (10, '10'), (100, '100'), (1000, '1,000')], (0.2, 40000), 'FLOP per byte loaded (log, derived)', (3.9, 2.3), fontsize=12)
+tile_rows = [('No reuse', 0.5, 'danger', '0.5'), ('128 × 128 tiles', 64.0, 'memory', '64'), ('256 × 128 tiles', 85.33333333, 'memory', '85'), ('Move each once', 1365.333333, 'compute', '1,365')]
+logbars(out / 'tileintensity.svg', tile_rows, [(1, '1'), (10, '10'), (100, '100'), (1000, '1,000')], (0.2, 40000), 'FLOP per byte moved (log, derived)', (3.9, 2.3), fontsize=12)
 
 def capacity_fig(step):
 

@@ -296,11 +296,18 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \bottomrule
   \end{tabular}\\[0.55cm]
   \uncover<2->{{\normalsize Latency-bound levers: \textbf{fusion}, \textbf{fewer rounds}, \textbf{hierarchy}.}\\[0.2cm]
-  {\small Fusing 100 messages of 4 KB: $100\alpha = 150~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}
+  {\small Fusing 100 messages of 4 KB: $100(\alpha + 4~\text{KB}/\beta) = 158~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}
   \mlsyscredit{Collective Communication, Napkin Math 5.1 ($\alpha = 1.5~\mu$s, $\beta = 50$ GB/s), \booksec{sec-communication-collective-operations-collective-operations-network-performance-modeling-0d8e}.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     This table puts times on the two cases from the chart. The byte term is 1.0 ms in both rows, as the formula predicted. The difference is the number of rounds. At 64 GPUs there are 126 startups, which add little. At 1,024 GPUs there are 2,046, and at 1.5 \textmu s each they add about 3 ms. The total goes from 1.2 ms to 4.1 ms.
+
+    \notecue{Work it out}{Each round transfers one equal chunk.
+    \[\begin{gathered}% calc: bucket-ring
+      T_{\text{ring}} = 2(N-1)(\alpha + M/N/\beta)\\
+      126 \times (1.5 + 25{,}000 / 64 / 50)\ \text{µs} = 1{,}173.375\ \text{µs}\\
+      2{,}046 \times (1.5 + 25{,}000 / 1{,}024 / 50)\ \text{µs} \approx 4{,}068.02\ \text{µs} \qquad 4{,}068.02 / 1{,}173.375 \approx 3.47
+    \end{gathered}\]}
 
     When startup is the problem, the remedy is to start fewer times. One way is fusion, which packs many small messages into one. A hundred separate 4 KB messages pay a hundred startups, or 150 \textmu s. Packed together, they pay one startup and finish in 9.5 \textmu s. The next section covers the other two, algorithms with fewer rounds and algorithms that follow the hierarchy of the machine. Compression helps little, because startup is most of what we are waiting for.
 
@@ -378,6 +385,12 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2.5 min}{Core}%
     It is time to use the formula on our large example. A model with 70 billion parameters stores its gradient in BF16, at two bytes per value, and 64 GPUs in one ring must add their copies together. Work out the size of the gradient, then the byte term, then the startup term. Decide which one matters before you add them.
 
+    \notecue{Work it out}{Each second saved on the step saves one GPU-second per rank.
+    \[\begin{gathered}% calc: gpu-hours
+      \text{GPU-hours saved} = \text{time saved per step} \times \text{steps} \times \text{GPUs} / \text{seconds per hour}\\
+      (5.512689\ \text{s} \times 0.5) \times 100{,}000 \times 64 / (3{,}600\ \text{s/h}) \approx 4.9 \times 10^{3}\ \text{GPU-hours}
+    \end{gathered}\]}
+
     \notecue{Check}{The gradient is 140 GB, and its byte term is about 5.5 s. Startup adds only 0.2 ms. Fusion helped small messages, but here it would only shrink that 0.2 ms. At this size, the useful remedies send fewer bytes, use more ports at once, or hide the transfer behind computation. If the step waits for the whole transfer, halving it saves about 4,900 GPU-hours over 100,000 steps.}
 
     \notecue{Watch for}{NVIDIA's \texttt{nccl-tests} benchmark reports two rates. Buffer size over time gives roughly half the link speed on a healthy ring, because a ring sends the buffer almost twice. Bus bandwidth, introduced in Lecture 3, corrects for this.}
@@ -409,7 +422,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{\bookref{sec-communication-collective-operations-tree-allreduce} (round count redrawn). Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\log_2 N$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
+    A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\lceil\log_2 N\rceil$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
 
     The tree gives up the ring's small chunks. At every level a rank forwards the whole message, so the bytes are paid again at each level. That is why the simple tree took 240 ms on our 1 GB buffer and the ring took 39.4 ms. A simple tree suits small messages, where the rounds are what we pay for.
   }
@@ -422,7 +435,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       \begin{mlsyscard}{mlsysaccent}
         $N = 64$, $M = 1$ MB\\
         $\alpha = 10~\mu$s, $\beta = 10$ GB/s\\
-        Tree: $2\log_2 N(\alpha + M/\beta)$
+        Tree: $2\lceil\log_2 N\rceil(\alpha + M/\beta)$
       \end{mlsyscard}
       \vspace{0.15cm}\centering
       \footnotesize
@@ -447,7 +460,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2.5 min}{Core}%
     A ring saves bytes and a tree saves rounds, so the better choice depends on the size of the message. Here is a case near the boundary, a 1 MB buffer on 64 GPUs. The network is slower than ours, with 10 \textmu s to start a message and 10 GB/s of bandwidth. Which one finishes first?
 
-    \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the crossing moves up to about 7.7 MB.}
+    \notecue{Work it out}{At the crossing, the extra startup time for the ring equals the time it saves on transfers.
+    \[\begin{gathered}% calc: crossover
+      \text{Crossing size} = \text{extra ring startup} / \text{extra tree transfer time per MB}\\
+      (1{,}260 - 120)\ \text{µs} / [(1{,}200 - 196.875)\ \text{µs/MB}] \approx 1.136\ \text{MB}
+    \end{gathered}\]}
+
+    \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the large-cluster estimate gives 7.7 MB and the curves cross at about 8.4 MB.}
 
     \notecue{Watch for}{NVIDIA's collective library, NCCL, makes this choice automatically. A formula like ours suggests what to test. Override the library only when the measured step time improves.}
   }
@@ -459,10 +478,10 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \renewcommand{\arraystretch}{1.25}
   \begin{tabular}{@{}lll>{\raggedright\arraybackslash}p{4.3cm}@{}}
     \toprule
-    Schedule & Startup rounds & Bytes sent per rank & Condition \\
+    Schedule & Startup rounds & Byte term & Condition \\
     \midrule
     Ring & $2(N-1)$ & $2\frac{N-1}{N}M$ (optimal) & none \\
-    Simple tree & $2\log_2 N$ & $2\log_2 N \cdot M$ & none; bytes summed along the longest path \\
+    Simple tree & $2\lceil\log_2 N\rceil$ & $2\lceil\log_2 N\rceil M$ & none; bytes summed along the longest path \\
     Halving-doubling & $2\log_2 N$ & $2\frac{N-1}{N}M$ (optimal) & $N$ a power of two \\
     Double binary tree & $\approx 2\log_2 N$ & $\approx 2M$ & two complementary trees, pipelined \\
     \bottomrule
@@ -515,6 +534,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     A flat ring runs at the speed of one InfiniBand port and takes about 40 ms for our 1 GB buffer. A hierarchical schedule sends most of its bytes over the fast links instead. The drawing shows four nodes of four, and the times are for eight nodes of eight.
 
     First, the GPUs in each node add their gradients over NVLink, and each keeps one eighth of the sum. Second, each GPU joins the GPUs in the same position on the other nodes, and that group adds its shard over InfiniBand. Eight such rings run side by side, each on its own port with a 125 MB shard. Third, the GPUs in each node share their finished shards over NVLink. In all this takes 8.3 ms, which is 4.8 times faster.
+
+    \notecue{Work it out}{Neglect local startup and count the concurrent rings once. Each GPU moves seven 125 MB shards per local phase, or 875 MB, over NVLink at 450 MB/ms. Each InfiniBand ring takes 14 rounds at 50 MB/ms with 0.0015 ms startup per round.
+    \[\begin{gathered}% calc: hierarchy
+      T_{\text{total}} = 2 \times (875 / 450)\ \text{ms} + 14 \times [0.0015 + (125 / 8) / 50]\ \text{ms} \approx 8.285\ \text{ms}
+    \end{gathered}\]}
 
     \notecue{Watch for}{The gain comes from using eight ports at once. If all eight GPUs shared one uplink, most of the gain would disappear. A library can also run one flat ring per port, and hierarchy then helps mainly by needing fewer rounds between nodes.}
 
@@ -632,6 +656,12 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2.5 min}{Core}%
     A faster step does not guarantee a faster run. Compression changes the gradient slightly, and a model trained on altered gradients may need more steps to reach the same quality. In this scenario, INT8 compression of a 32-bit gradient makes communication four times faster but adds 10\% more steps. Predict what happens to the whole run on a slow network, where communication takes 200 ms per step, and on a fast one, where it takes 30 ms.
 
+    \notecue{Work it out}{Assume serial compute and communication with no separate codec cost.
+    \[\begin{gathered}% calc: fast-network
+      \text{Compressed time} / \text{original time} = \text{step count ratio} \times \text{step time ratio}\\
+      1.10 \times (300 + 30 / 4) / (300 + 30) = 1.025
+    \end{gathered}\]}
+
     \notecue{Check}{Compression helps on the slow network and hurts on the fast one. On the slow network, each step drops from 500 ms to 350 ms, and the run finishes 23\% sooner despite the extra steps. On the fast network, communication was already a small part of the step. Each step drops only from 330 ms to 307.5 ms, about 7\%, and that does not cover 10\% more steps. The run takes 2.5\% longer. The factor of four applied only to communication, and what matters is the time to reach the same quality.}
   }
 \end{frame}
@@ -700,12 +730,18 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.35cm,keepaspectratio]{overlap_step}{3}\\[0.05cm]
   {\small\uncover<3->{Faster buckets fit inside the next layer's 15 ms, so only the last reduction stays exposed.}}
-  \mlsyscredit{Collective Communication, Napkin Math 5.9 and \booksec{sec-communication-overlap-limits} (interactive Explore figure: Communication-Computation Overlap). 487.6 ms derived from 9 buckets/layer $\times$ 0.85 ms.}
+  \mlsyscredit{Collective Communication, Napkin Math 5.9 and \booksec{sec-communication-overlap-limits} (interactive Explore figure: Communication-Computation Overlap). 487.6 ms derived from 9 buckets/layer $\times$ 0.847 ms.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Overlap leaves the bytes alone and changes when they are sent. The backward pass works from the last layer to the first. As soon as one layer's gradient is ready, its reduction can start, while the GPU computes the next layer.
 
     The top row waits for the whole backward pass and then communicates, which takes 1,344 ms. The middle row starts each reduction as soon as it can and finishes in 879 ms. It cannot hide everything, because each layer computes for 15 ms and communicates for 27 ms. The reductions fall 12 ms further behind with every layer.
+
+    \notecue{Work it out}{The backward pass covers 32 layers. Each reduction waits for the preceding reduction and its own gradient.
+    \[\begin{gathered}% calc: overlap
+      \text{Finish time} = \text{compute} + \text{reduction} + (\text{layers} - 1) \times \max(\text{compute}, \text{reduction})\\
+      [15 + 27 + (32 - 1) \times \max(15, 27)]\ \text{ms} = 879\ \text{ms}
+    \end{gathered}\]}
 
     In the bottom row, a faster schedule such as the hierarchical one brings each reduction down to 7.6 ms. Now each fits inside the next layer's computation, and only the last one shows.
 
@@ -845,6 +881,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \item Karimireddy et al., ``Error Feedback Fixes SignSGD and Other Gradient Compression Schemes,'' ICML 2019.
     \item Li et al., ``PyTorch Distributed: Experiences on Accelerating Data Parallel Training,'' VLDB 2020.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Read \booksec{sec-communication-parallelism-patterns} to \booksec{sec-communication-overlap} and try the self-check questions. For practice, repeat the ring and tree comparison with a 10 MB buffer and see whether the winner changes. With access to two GPUs, run NVIDIA's \texttt{nccl-tests} at several message sizes and estimate $\alpha$ and $\beta$ from the results. The interactive figures let you step through the ring, the hierarchy, and overlap. Of the papers, begin with Horovod, which tells the story that opened this lecture.
@@ -856,7 +893,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DISTRIBUTED TRAINING}}\\[0.5cm]
-  {\LARGE\bfseries How should a model too large for one node\\be split across a thousand accelerators?}\\[0.3cm]
+  {\LARGE\bfseries How should a model too large for one node\\be split across a thousand accelerators?\par}\vspace{0.3cm}
   \mlsysphoto[height=3.0cm,keepaspectratio,trim=0 110 0 90,clip]{google-tpu-v4-board.jpg}\\[0.15cm]
   {\normalsize\textcolor{midgray}{With collectives priced, the next lecture chooses the parallelism split that creates them.}}
   \mlsyscredit{Photo: a TPU v4 board; Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}

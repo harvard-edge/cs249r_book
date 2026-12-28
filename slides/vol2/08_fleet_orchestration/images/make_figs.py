@@ -566,7 +566,7 @@ def quota():
     ax.barh(0, owns_b, color=C['compute'], height=0.55)
     ax.text(owns_b / 2, 0, 'owns 300', ha='center', va='center', fontsize=12, color='white', fontweight='bold')
     ax.barh(0, lent, left=owns_b, color=C['compute_l'], height=0.55, edgecolor=C['compute'], lw=1.2, hatch='//')
-    ax.text(owns_b + lent / 2, 0, '200 lent', ha='center', va='center', fontsize=12, color=C['compute'], fontweight='bold', bbox=dict(fc='white', ec='none', pad=1.0))
+    ax.text(owns_b + lent / 2, 0, '200 max', ha='center', va='center', fontsize=12, color=C['compute'], fontweight='bold', bbox=dict(fc='white', ec='none', pad=1.0))
     ax.text(-8, 0, 'B: owns 300', ha='right', va='center', fontsize=12, fontweight='bold')
     ax.annotate('', (mid, 0.33), (mid, 0.7), arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=1.4))
     ax.annotate('reclaimed when\nA needs them', (mid, 0.5), xytext=(mid + 115, 0.5), va='center', fontsize=11, color=C['text'], ha='left', arrowprops=dict(arrowstyle='-', color='white', lw=0))

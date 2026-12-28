@@ -293,11 +293,19 @@
     \end{column}
   \end{columns}
   \mlsyscredit{Apple's stated ratings (MLSysIM; A13 derived), Edge Intelligence, figure 5 and \booksec{sec-edge-intelligence-compute-constraints-4d6d}. Photo: Henriok, CC0, Wikimedia Commons.}
-  \note{%
+    \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Even an update that fits in memory has to finish in reasonable time, and phone chips seem to be getting fast enough. The chart shows Apple's peak rating for its neural engine, the part of the chip built to run neural networks. In six years it rose from 0.6 to about 35 trillion operations per second.
 
   That rating counts arithmetic. An update must also move data between memory and the processor, the difference between capacity and bandwidth that we met in Lecture 2. The weights, gradients, activations, and optimizer state are all read and written, some of them more than once. For our 10-million-parameter model, one step moves about 800 MB. At 51 GB/s, that takes about 16 ms, and faster arithmetic does not shorten it. An H100 in a data center has roughly 44 to 65 times the memory bandwidth of a flagship phone.
+
+    \notecue{Work it out}{Assume uncached DRAM transfers at 51.2 MB/ms.
+  Forward, backward, and Adam each read the 40 MB weights, which Adam writes once.
+  Read and write 40 MB of gradients, 80 MB of state, and 200 MB of activations.
+  \[\begin{gathered}% calc: update-traffic
+    \text{time} = [4 \times \text{weights} + 2 \times (\text{gradients} + \text{state} + \text{activations})] / \text{bandwidth}\\
+    [4 \times 40 + 2 \times (40 + 80 + 200)]\ \text{MB} / (51.2\ \text{MB/ms}) = 800\ \text{MB} / (51.2\ \text{MB/ms}) \approx 16\ \text{ms}
+  \end{gathered}\]}
 
   \notecue{Watch for}{These ratings describe inference. Many phone engines cannot run a backward pass, so training falls back to a slower processor. Apple also does not state the number format, so part of the 2023 jump may be a change of format.}
 }
@@ -314,6 +322,12 @@
   Full fine-tuning needs too much memory and moves too many bytes, so we have to train less of the model. The bar shows what must fit during an update. It holds the weights, the trainable state, and the saved activations with their workspace. Each method below the bar shrinks mainly one part, so the right choice depends on which part is too large.
 
   Quantization, pruning, and distillation make the weights smaller. LoRA, short for low-rank adaptation, reduces the trainable state. It freezes a large weight matrix and learns a small correction, written as the product of two thin matrices (Hu et al. 2021). In the layer on the slide, trainable parameters fall by 99\%. That sounds like a complete solution, but in our example the 200 MB of saved activations would remain.
+
+  \notecue{Work it out}{Count both matrices.
+  \[\begin{gathered}% calc: lora-parameters
+    \text{LoRA parameters} = \text{input width} \times \text{rank} + \text{rank} \times \text{output width}\\
+    768 \times 4 + 4 \times 768 = 6{,}144 \qquad 1 - 6{,}144 / (768 \times 768) \approx 99\%
+  \end{gathered}\]}
 
   The methods on the right reduce that part. Checkpointing discards some activations and recomputes them later. Training only the last layer avoids saving most of them. Tiny Transfer Learning, or TinyTL, takes a third route.
 
@@ -361,6 +375,12 @@
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   A frozen model with small trained parts also saves storage. Consider a camera app that adapts its model to ten settings, such as home, office, and car. Ten full copies of the 40 MB model would take 400 MB. If the settings share one frozen model and each adds a 200 KB adapter, the total is 42 MB. One more setting would then cost 200 KB rather than 40 MB.
+
+  \notecue{Work it out}{Divide the storage for full copies by the storage for the shared model and its adapters.
+  \[\begin{gathered}% calc: context-storage
+    \text{storage factor} = \text{contexts} \times \text{model} / (\text{model} + \text{contexts} \times \text{adapter})\\
+    (10 \times 40\ \text{MB}) / (40\ \text{MB} + 10 \times 0.2\ \text{MB}) = 400 / 42 \approx 9.5
+  \end{gathered}\]}
 
   The code shows what an adapter does. It squeezes a layer's output down to a narrow width, applies a nonlinearity, expands the result, and adds it back to the original. Only the two small projections are trained. A keyboard with a single setting has nothing to switch between, so it can merge one LoRA update into its weights and avoid extra work at prediction time.
 
@@ -490,14 +510,14 @@
   \centering
   \mlsyssteps[width=0.98\textwidth,height=4.8cm,keepaspectratio]{round_step}{3}\\[0.03cm]
   \uncover<3->{\footnotesize $K$: updates the server needs. It selects $1.3 \times K$ phones because some never finish.}
-  \mlsyscredit{\bookref{sec-edge-intelligence-distributed-learning-paradigm-shift-883d}, eq.~3, fig.~10. Hard et al. 2018; Bonawitz et al. 2019. Explore: Federated Averaging Protocol (mlsysbook.ai).}
+  \mlsyscredit{\bookref{sec-edge-intelligence-learning-protocols-139a}, Federated aggregation protocols, eq.~3, fig.~10. Hard et al. 2018; Bonawitz et al. 2019. Explore: Federated Averaging Protocol (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   This timeline shows one round of federated averaging, usually shortened to FedAvg. Time runs from left to right, with one row for each phone. The server needs $K$ updates, so it selects about $1.3 \times K$ phones and sends each the current model. Each phone trains on its own data, shown in blue, and uploads its result, shown in amber. The server then averages what it received. Phone 5 is still training at the deadline, so its work is discarded.
 
   The brackets at the bottom are the Fleet Law terms from the start of the lecture. What differs from Lecture 6 is the treatment of a slow worker. In synchronous training, every GPU waits for the slowest one. Here the server stops waiting and leaves the slow phone out. Gboard's rounds collected 100 to 500 updates in 2 to 3 minutes, and training took 3,000 rounds.
 
-  \notecue{Watch for}{The average is weighted by examples, so a person who types ten times as much gets ten times the weight in it. A team should decide whether it wants that.}
+  \notecue{Watch for}{The average is weighted by examples, so a client with ten times as many examples gets ten times the weight in it. A team should decide whether it wants that.}
 }
 \end{frame}
 
@@ -642,6 +662,12 @@
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
   To see who is left at the end of a round, we follow 240 phones through it. The numbers are illustrative. We start with 48 flagship phones, 144 mid-tier phones, and 48 budget phones. The admission rule keeps 160, and few of them are budget phones. The server picks 120 at random, which preserves the imbalance it was given. The deadline then removes the slowest. Of the 90 updates that remain, only five come from budget phones. The coverage ratio divides a group's share of completed updates by its share of deployed phones. What is it for budget phones, and what would you change?
+
+  \notecue{Work it out}{Each phone that finishes contributes one update.
+  \[\begin{gathered}% calc: budget-coverage
+    \text{coverage} = (\text{budget updates} / \text{all updates}) / (\text{budget phones} / \text{all phones})\\
+    (5 / 90) / (48 / 240) \approx 0.28
+  \end{gathered}\]}
 
   \notecue{Check}{Budget phones are 20\% of the fleet but only 5.56\% of the updates, so their ratio is 0.28. Flagship phones reach 2.00. Giving the five budget updates more weight may seem to repair this, but five phones cannot speak for the other 43. Sampling within each group helps among admitted phones. Phones that never pass admission need a lighter update or a looser rule, and slow phones need a longer deadline.}
 }
@@ -799,6 +825,7 @@
     \item Bonawitz et al., CCS 2017: secure aggregation with dropout recovery.
     \item Cai et al., NeurIPS 2020 (TinyTL): activations dominate training memory.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   The chapter covers today's material in more depth. The three Napkin Math problems are the battery, storage, and upload estimates from this lecture, and they are worth working again by hand.
@@ -816,7 +843,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ML OPERATIONS AT SCALE}}\\[0.5cm]
-      {\LARGE\bfseries When hundreds of models share features and owners, how can a platform keep every one recoverable?}
+      {\LARGE\bfseries When hundreds of models share features and owners, how can a platform keep every one recoverable?\par}
     \end{column}
   \end{columns}
   \note{%

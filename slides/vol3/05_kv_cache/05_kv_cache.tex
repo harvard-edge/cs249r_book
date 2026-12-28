@@ -112,6 +112,12 @@
   \mlsysnotemeta{1.5 min}{Core}%
   Why would a server keep state between turns at all? The reason comes from two earlier lectures. Try to say which part of a prompt goes first, and what a 30-turn trajectory costs if every turn processes its whole prompt again.
 
+  \notecue{Work it out}{Full resend includes zero additions on the first turn and 29 on the last. That averages 29 divided by 2 additions per turn. A compatible prefix kept in memory allows the server to process each addition once.
+  \[\begin{gathered}% calc: resend
+    \text{Full resend: } 30 \times 8{,}000 + 1{,}500 \times (30 \times 29 / 2) = 892{,}500\ \text{tokens}\\
+    \text{Reuse: } 8{,}000 + 29 \times 1{,}500 = 51{,}500\ \text{tokens}
+  \end{gathered}\]}
+
   \notecue{Check}{The stable part goes first, meaning the instructions and tool schemas, and the part that changes goes last. The model can reuse earlier work only up to the first token that differs, so a change near the front would spoil everything after it. The chart returns to the comparison we recalled in Lecture 4, now as a measure of what that ordering is worth. In Lecture 2's example, processing the full prompt on every turn adds up to 892,500 input tokens. With reuse, the model processes each token once, which is 51,500 tokens, or 17.3 times less work.}
 
   \notecue{Watch for}{The saving lasts only while the server still holds the keys and values for that prefix. Good prompt order makes reuse possible, and memory is what pays for it.}}
@@ -265,6 +271,13 @@
 
   GPT-3 is at the top because each of its attention heads stores its own keys and values. The Llama and Mixtral models let groups of heads share them, as we saw in the configuration file, and need far less. DeepSeek-V3 stores one compressed vector per token, with a small positional key, and need not rebuild the separate heads. It has more parameters than GPT-3 and yet keeps 67 times less state per token, so the size of a model tells us little about the size of its cache.
 
+  \notecue{Work it out}{Both models store 2 bytes per element. In GPT-3, each of 96 layers divides width 12,288 among 96 heads storing a key and a value. In DeepSeek-V3, each of 61 layers stores a 512-element vector and a 64-element positional key.
+  \[\begin{gathered}% calc: attention-state
+    \text{Bytes per token} = \text{layers} \times \text{elements per layer} \times \text{bytes per element}\\
+    \text{GPT-3: } 96 \times 2 \times 96 \times (12{,}288 / 96) \times 2 = 4{,}718{,}592\\
+    \text{DeepSeek-V3: } 61 \times (512 + 64) \times 2 = 70{,}272
+  \end{gathered}\]}
+
   This choice is made when the model is trained. A server cannot remove heads later without changing what the model computes, so it has to make good use of the memory it is given.}
 \end{frame}
 
@@ -347,6 +360,12 @@
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
   We can now ask what paging gains on our own node. The pool is the same 526 GB, and requests may still grow to 32,768 tokens. Most of them stop much earlier, at 2,048 tokens on average. Estimate how many times more finished requests fit when memory is handed out in blocks. Then decide whether our r18 request, which does use the full length, gains anything.
+
+  \notecue{Work it out}{Assume finished requests with capped exponential lengths and no sharing. Each slot holds 327,680 bytes. In 16-token blocks, the unused share of slots is about 0.004.
+  \[\begin{gathered}% calc: paged-fit
+    \text{Mean slots} \approx 2{,}048 / (1 - 0.004) \approx 2{,}056\\
+    \text{Fit} \approx \lfloor 526\ \text{GB} / (327{,}680\ \text{B} \times 2{,}056) \rfloor = 780
+  \end{gathered}\]}
 
   \notecue{Check}{About 16 times as many fit, 780 where there were 48. The old scheme charged every request for the maximum, and paging charges each one for what it uses, so the gain is close to the ratio of the maximum to the average. The r18 request uses the maximum, so its own footprint does not shrink. Paging recovers space that was reserved and never used, and r18 leaves none.}
 
@@ -453,10 +472,16 @@ def evict(self, num_tokens: int,
       {\footnotesize Measured: one month of production serving; first-token latency 1.7$\times$ lower (Vicuna-33B)}
     \end{column}
   \end{columns}
-  \mlsyscredit{\bookref{sec-vol3-kv-cache-hit-rate-contract} and equation 2; derived. Zheng et al., ``SGLang,'' arXiv 2312.07104, \S6 (Chatbot Arena deployment).}
+  \mlsyscredit{\bookref{sec-vol3-kv-cache-hit-rate-contract}; derived. Zheng et al., ``SGLang,'' arXiv 2312.07104, \S6 (Chatbot Arena deployment).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   All this bookkeeping has to earn its place, so we ask what a match saves. The chart on the left takes a prefix of 4,096 tokens on our node. If the prefix is gone, the server must process it again, which takes 169 ms before the new tokens can start. If the prefix is still there, that work disappears, and the server handles only the 32 new tokens. The new tokens must be processed in either case, so the 169 ms is the saving.
+
+  \notecue{Work it out}{Each accelerator runs at 0.45 of its 989 TFLOP/s peak. The prefix requires 578.36 trillion operations for the weights and 21.99 trillion for causal attention. Count only those prefix operations to find the rebuild time.
+  \[\begin{gathered}% calc: prefix-rebuild
+    \text{Sustained rate} = 8 \times 989\ \text{TFLOP/s} \times 0.45 = 3{,}560.4\ \text{TFLOP/s}\\
+    \text{Rebuild time} \approx (578.36 + 21.99)\ \text{TFLOP} / (3{,}560.4\ \text{TFLOP/s}) \approx 169\ \text{ms}
+  \end{gathered}\]}
 
   The chart on the right shows how often this happens in real use. These are measurements from a month of SGLang serving Chatbot Arena, a public chat site. For one model, about half of all prompt tokens came from the cache, and for the other almost three quarters did.
 
@@ -501,6 +526,12 @@ def evict(self, num_tokens: int,
   Some tokens will always be new, and processing them can hold up everybody else. Suppose a 4,096-token test log arrives while 32 other requests are generating. In the upper bar the server processes the log in one piece. The weight-only estimate puts the decode floor at about 5 ms. With prefill, the other requests wait 168 ms for the next token.
 
   The lower bar divides the log into eight chunks. Each step processes one chunk and also produces one token for each of the 32 requests, so nobody waits longer than a single step of 22 ms. The new request pays a little for this. It finishes at 173 ms, which is about 10 ms later, because every step now carries the other requests as well.
+
+  \notecue{Work it out}{Each step takes the longer of the weight read (5.269 ms) and the arithmetic (0.0396585 ms per token). Without chunking, the streams wait through 162 ms of prefill and a separate 5.269 ms decode step. Each chunk holds 512 prompt tokens.
+  \[\begin{gathered}% calc: chunk-gaps
+    \text{Unchunked wait: } (0.0396585 \times 4{,}096 + 5.269)\ \text{ms} \approx 168\ \text{ms}\\
+    \text{Mixed step: } \max(5.269, 0.0396585 \times (512 + 32))\ \text{ms} \approx 22\ \text{ms}
+  \end{gathered}\]}
 
   This method is called chunked prefill. Agrawal and colleagues built it into Sarathi-Serve in 2024.
 
@@ -611,11 +642,11 @@ def evict(self, num_tokens: int,
   \mlsysnotemeta{2 min}{Optional}%
   We now have what we need to draw the choice between keeping and moving. The horizontal axis is the expected wait, and the vertical axis is the length of the context. The blue line is the time to copy the state out and back, which is twice 21 ms for the repair agent. It leans to the right because a longer context takes longer to copy.
 
-  To its left, the tool returns before the copy could finish, so the state should stay. To the right, moving it frees the memory for most of the wait. Our 45-second test is far to the right.
+  To its left, the tool returns before both transfers could finish. To the right, moving it frees the memory for most of the wait. Our 45-second test is far to the right.
 
   Host memory can also fill up, for example when many agents are waiting for a person to approve something. The state must then go to flash storage or be dropped.
 
-  \notecue{Watch for}{If GPU memory has free space, moving the state gains nothing and still adds 21 ms on return.}}
+  \notecue{Watch for}{If GPU memory has free space, moving the state gains nothing. Reloading on demand adds 21 ms on return. If the server can predict when the tool will return, it can prefetch the state and hide that delay.}}
 \end{frame}
 
 \begin{frame}{Diagnose: why does the last resume stall?}
@@ -753,7 +784,13 @@ def evict(self, num_tokens: int,
 
   Now suppose the requests are repair workers that started from one trajectory. Their first 24,576 tokens are identical, so the server stores those once, in 1,536 blocks. Each worker then needs only 640 blocks of its own, and 138 workers fit.
 
-  The curve shows the gain for any shared fraction. It rises slowly at first and steeply near the end, because what limits us is the part that is not shared. Our workers share 70.6\% and gain a factor of 3.4.
+  \notecue{Work it out}{The exact pool holds 525,994,767,360 bytes, with 327,680 bytes per token. The usable share of the pool is 0.90. Because the compatible prefix ends at a block boundary, count it once.
+  \[\begin{gathered}% calc: prefix-sharing
+    \text{Usable blocks} = \lfloor 0.90 \times 525{,}994{,}767{,}360 / (16 \times 327{,}680) \rfloor = 90{,}292\\
+    \text{Copied: } \lfloor 90{,}292 / 2{,}176 \rfloor = 41 \qquad \text{Shared: } \lfloor (90{,}292 - 1{,}536) / 640 \rfloor = 138
+  \end{gathered}\]}
+
+  The curve shows the large-pool limit. It rises slowly at first and steeply near the end, because what limits us is the part that is not shared. Our workers share 70.6\% and gain a factor of 3.4.
 
   \notecue{Watch for}{The sharing depends on the prompt order from Lecture 4. One changed token near the front ends the match there, and most of the gain is lost.}}
 \end{frame}
@@ -925,6 +962,7 @@ def evict(self, num_tokens: int,
     \item Xiao et al., ``Efficient Streaming Language Models with Attention Sinks,'' ICLR 2024.
     \item Denning, ``Virtual Memory,'' ACM Computing Surveys, 1970.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   The best way to make this material your own is to redo the calculations. Read \booksec{sec-vol3-kvcache-geometry} to \booksec{sec-vol3-kv-cache-fallacies} of the chapter and complete Checkpoints 5.1 and 5.2. The interactive figures let you watch blocks being assigned, a prefix tree losing its leaves, and a long prompt being divided into chunks.
@@ -942,7 +980,7 @@ def evict(self, num_tokens: int,
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} LONG-TERM MEMORY}}\\[0.5cm]
-      {\LARGE\bfseries Why does an agent that can search everything it has stored still act on the wrong facts?}
+      {\LARGE\bfseries Why does an agent that can search everything it has stored still act on the wrong facts?\par}
     \end{column}
   \end{columns}
   \note{%

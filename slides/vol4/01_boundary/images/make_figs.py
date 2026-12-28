@@ -240,7 +240,7 @@ def epoch():
     ax.scatter([date(r) for r in robo], [r['training_flop'] for r in robo], s=26, color=GREEN, zorder=4)
     ax.text(dt.datetime(2019, 3, 1), 3e+25, 'language models', color=GRAY, fontsize=9, fontweight='bold')
     ax.text(dt.datetime(2018, 3, 1), 4e+16, 'robotics models', color=GREEN, fontsize=9, fontweight='bold')
-    for name, (lab, (dx, dy)) in {'OpenVLA': ('OpenVLA', (-48, 14)), 'GR00T N1 2B': ('GR00T N1', (-12, -26))}.items():
+    for name, (lab, (dx, dy)) in {'OpenVLA': ('OpenVLA', (-48, 14)), 'GR00T N1 2B': ('GR00T N1', (-49, -42))}.items():
         r = next((r for r in robo if r['model'] == name))
         ax.annotate(lab, (date(r), r['training_flop']), xytext=(dx, dy), textcoords='offset points', fontsize=9, fontweight='bold', color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0))
     ax.set_yscale('log')

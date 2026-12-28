@@ -227,7 +227,7 @@ outputs = [self.env.\textcolor{OrangeLine}{\textbf{execute}}(action)
   \mlsyscredit{SWE-bench Verified, 500 tasks, one attempt each: mini-swe-agent 1.0.0 with Claude 4 Sonnet (SWE-bench experiments, per\_instance\_details.json). Counts (derived).}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  That repair took 28 model calls, and we can ask whether that is typical, because the same agent attempted all 500 tasks in the benchmark. Each bar counts the tasks that needed a given number of calls. Green tasks passed the hidden tests, and red tasks did not. The median is 33 calls, but the shortest run took 9 and the longest took 123. This spread matters to whoever operates the service. An ordinary web service can charge for a request and then forget it. Here, a task's cost, the context it carries, and the permissions it holds all last until the task ends, so they have to be managed for the task as a whole.
+  That repair took 28 model calls, and we can ask whether that is typical, because the same agent attempted all 500 tasks in the benchmark. Each bar counts tasks in a range of ten call counts. Green tasks passed the hidden tests, and red tasks did not. The median is 33 calls, but the shortest run took 9 and the longest took 123. This spread matters to whoever operates the service. An ordinary web service can charge for a request and then forget it. Here, a task's cost, the context it carries, and the permissions it holds all last until the task ends, so they have to be managed for the task as a whole.
 
   \notecue{Watch for}{Long runs fail more often in this chart, but the chart does not show that length caused the failures. Harder tasks also take more calls. Section 4 looks at the effect of length alone.}}
 \end{frame}
@@ -321,16 +321,16 @@ subprocess.Popen(command,
   \notecue{Watch for}{A container protects only what is kept out of it. If host folders, passwords, or an open network are made available inside, the agent can reach them again. Lecture 8 returns to this problem.}}
 \end{frame}
 
-\begin{frame}{18,582 real repair commands read, wrote, or ran code in a copy}
+\begin{frame}{18,582 real repair commands fell into four classes}
   \centering
   \safeimg[width=0.92\textwidth,height=4.4cm,keepaspectratio]{cmd_classes.pdf}\\[0.15cm]
   {\small Every write landed in a disposable container, so authority stayed at $A_1$.}
   \mlsyscredit{Same SWE-bench Verified run, all 500 trajectories; command classes by pattern (extract\_run.py, derived).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  The repair runs used the container, so we can look at what the agent did inside it. This chart sorts all 18,582 commands from the 500 tasks. Nearly half only read files, which fits the way debugging works, since the cause has to be found before anything is changed. Most of the others changed files or ran code, and only 9 tried to reach the network. On a developer's own machine, those changes and programs could have done real damage. Here, every write landed in a copy that was going to be deleted anyway, so the slide grades the authority of these edits as $A_1$.
+  The repair runs used the container, so we can look at what the agent did inside it. This chart sorts all 18,582 commands from the 500 tasks. Nearly half fell into the read class, which fits the way debugging works, since the cause has to be found before anything is changed. Most of the others matched patterns for writing files or running code, and only 9 matched network or package commands. On a developer's own machine, those changes and programs could have done real damage. Here, every write landed in a copy that was going to be deleted anyway, so the slide grades the authority of these edits as $A_1$.
 
-  \notecue{Watch for}{The commands were sorted by matching patterns in their text, so the counts are approximate.}}
+  \notecue{Watch for}{The commands were sorted by matching patterns in their text, so the counts are approximate. Unmatched commands count as reads.}}
 \end{frame}
 
 \begin{frame}{Four lighthouse workloads hit four limiting constraints}
@@ -406,7 +406,7 @@ if lines and lines[0].strip() ==
       \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{claimed.pdf}
     \end{column}
   \end{columns}
-  \mlsyscredit{Code: mini-swe-agent 1.0.0, the version that made these runs, agents/default.py lines 126 and 127 (commit a2b0efee5f, MIT). Data: SWE-bench Verified run as before; every trajectory ended with exit status Submitted.}
+  \mlsyscredit{\resizebox{\textwidth}{!}{Code: mini-swe-agent 1.0.0, the version that made these runs, agents/default.py lines 126 and 127 (commit a2b0efee5f, MIT). Data: SWE-bench Verified run as before; every trajectory ended with exit status Submitted.}}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   We might hope that plausible wrong answers are rare. The 500 repairs let us measure how often they occurred. The code on the left shows how the harness decided to stop. When the output of a command begins with a certain marker, the loop ends, and the model is the one that prints the marker. Stopping therefore means only that the model considers itself finished. All 500 runs ended this way. The hidden tests then rejected 176 of them, a little more than one in three. A team that accepted every finished run would have shipped all of those as working fixes.
@@ -527,6 +527,13 @@ if lines and lines[0].strip() ==
 
   One remedy is a more accurate model. The green curve is still at 90\% after 100 turns, but its error per step is 9.5 times smaller, and a longer task would need a smaller error still. The other remedy is to keep an error from spreading. In the \texttt{astropy} repair, the bad edit was caught one turn later and undone. A check of that kind shortens the stretch over which errors build up.
 
+  \notecue{Work it out}{Assume 100 independent, unchecked turns share the same small error rate. The success target is 90\%. Take the natural log of that target and divide its negative by the 100 turns.
+  \[\begin{gathered}% calc: horizon-budget
+    \ln(\text{task success}) = H \ln(1 - \epsilon) \approx -H\epsilon\\
+    H\epsilon \approx -\ln(0.90) \approx 0.10536\\
+    H = 100 \quad \epsilon \approx 0.10536 / 100 \approx 0.105\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{A check helps only if the runtime can also restore a good state and afford another try. Real errors are not fully independent, so the curve is a guide and not a forecast.}}
 \end{frame}
 
@@ -549,6 +556,12 @@ if lines and lines[0].strip() ==
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   A check turns a silent failure into a rejected attempt, and a rejected attempt still has to be paid for. That is the idea behind the second equation. Here one attempt costs \$2.10 in all, and only 40\% of attempts are accepted. We expect to need 2.5 attempts for each success, and we pay for every one. Two improvements are on offer. One halves the price of tokens, and the other raises acceptance to 60\%. Estimate the cost per accepted task under each.
+
+  \notecue{Work it out}{Assume independent retries at fixed acceptance rates and equate costs per accepted task under the same test.
+  \[\begin{gathered}% calc: break-even
+    \text{Break-even rate} = \text{original rate} \times \text{original cost} / \text{discounted cost}\\
+    0.40 \times (\$1.30 + \$0.80) / (0.50 \times \$1.30 + \$0.80) \approx 57.93\%
+  \end{gathered}\]}
 
   \notecue{Check}{Dividing the cost of an attempt by the chance that it is accepted gives \$5.25 today. Cheaper tokens bring that to \$3.63, and better acceptance brings it to \$3.50. Halving a price sounds like the bigger change, but tokens are only part of the attempt, and the sandbox, tests, and review cost as much as before. Acceptance divides the whole bill. The margin is small here, since the price cut is worth the same as raising acceptance to 58\%.}
 
@@ -680,7 +693,7 @@ while True:
       % The prompt takes no height, so the screenshot stays put between steps
       \only<1|handout:0>{\leavevmode\rlap{\smash{\parbox[c]{\linewidth}{\normalsize\raggedright Name the loop, the exposure, the evidence, and the price.}}}}%
       \uncover<2->{\begin{tabular}{@{}P{1.8cm}P{5.5cm}@{}}\toprule
-        \textbf{Loop} & a runtime ran 28 proposals; none had authority\\[0.04cm]
+        \textbf{Loop} & the model made 28 proposals; none had authority\\[0.04cm]
         \textbf{Exposure} & $H = 28$, $S_2$, $A_1$: a container copy\\[0.04cm]
         \textbf{Evidence} & 1 withheld test, 179 existing tests\\[0.04cm]
         \textbf{Price} & \$0.34 here; \$0.57 per accepted task over 500\\\bottomrule
@@ -693,7 +706,7 @@ while True:
   \mlsysnotemeta{2.5 min}{Core}%
   We return to the bug report that opened the lecture. At that point we could say only that hidden tests had decided. We can now say much more. From memory, name the loop, the exposure, the evidence, and the price of this repair. Then explain why the cleanup command was harmless in one run and destructive in the other.
 
-  \notecue{Check}{The model made 28 proposals, and a runtime carried them out. The work stayed in a disposable container, so state was $S_2$ and authority was $A_1$. The benchmark accepted the patch after it passed 1 withheld test and 179 existing tests. The attempt cost \$0.34, while an accepted repair cost \$0.57 on average once failures were charged. The two cleanup runs differed only in where the command ran, which the runtime could know and the model could not. This also answers the question we began with. A correct action is only one step of a task. Something has to keep the actions within bounds, carry the work through the remaining steps, and check the result, and the model can do none of these for itself.}}
+  \notecue{Check}{The model made 28 proposals, and the runtime returned 27 observations. The runtime ran the commands in the container. The work stayed in a disposable container, so state was $S_2$ and authority was $A_1$. The benchmark accepted the patch after it passed 1 withheld test and 179 existing tests. The attempt cost \$0.34, while an accepted repair cost \$0.57 on average once failures were charged. The two cleanup runs differed only in where the command ran, which the runtime could know and the model could not. This also answers the question we began with. A correct action is only one step of a task. Something has to keep the actions within bounds, carry the work through the remaining steps, and check the result, and the model can do none of these for itself.}}
 \end{frame}
 
 \begin{frame}{Takeaways}
@@ -772,7 +785,7 @@ while True:
       {\footnotesize Norbert Wiener, \textit{Cybernetics}, 1948: feedback from the environment.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Konrad Jacobs, CC BY-SA 2.0 de, Wikimedia Commons.}
+  \mlsyscredit{Photo: Konrad Jacobs, CC BY-SA 2.0 de, Wikimedia Commons. Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   Begin with Chapter 1, and work the checkpoint and the two calculations by hand, because later lectures build on that arithmetic. The older papers are worth reading because many of the ideas in this lecture are older than agents. Saltzer and Schroeder argued that a program should hold only the permissions it needs, and that every access should be checked. Saltzer, Reed, and Clark argued that only an endpoint that knows the full requirements can confirm that a task was done correctly. Avizienis and colleagues classified failures, including the kind that gives no warning. Norbert Wiener, in the photograph, appeared in Lecture 0 beside the steam-engine governor. He studied systems that correct themselves by observing the results of their own actions. The recent papers cover the agent loop, the repair benchmark, and the chart of task length.
@@ -788,7 +801,7 @@ while True:
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} THE FOUNDATION MODEL}}\\[0.5cm]
-      {\LARGE\bfseries What does one model call return, and what does it cost?}
+      {\LARGE\bfseries What does one model call return, and what does it cost?\par}
     \end{column}
   \end{columns}
   \note{%

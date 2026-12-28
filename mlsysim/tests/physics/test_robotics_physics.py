@@ -7,6 +7,7 @@ import pytest
 import pint
 
 from mlsysim.core.units import ureg, Q_
+from mlsysim.physics import calc_fixed_priority_response_time
 from mlsysim.physics.robotics import (
     calc_axi_fifo_contention,
     calc_safe_stopping_distance,
@@ -46,6 +47,87 @@ from mlsysim.physics.robotics import (
     calc_scurve_stop_time,
     calc_scurve_max_permitted_velocity,
 )
+
+
+@pytest.mark.parametrize("first_wcet, expected", [(1, 8), (3, 12)])
+def test_fixed_priority_audsley_task_three(first_wcet, expected):
+    # Audsley et al. (1993), Table 1 and Figures 1-2. The longer first job
+    # lets task two release again, leaving task three exactly at its deadline.
+    us = ureg.microsecond
+    tasks = [(50 * us, first_wcet * us), (9 * us, 2 * us)]
+    result = calc_fixed_priority_response_time(5 * us, iter(tasks), deadline=12 * us)
+    assert result == {"response": expected * us, "converged": True, "meets_deadline": True}
+
+
+def test_fixed_priority_permission_tick():
+    from mlsysim import Scenarios
+
+    # 04_nervous supplies a total interrupt allowance. Model one release
+    # within the deadline by choosing the deadline as its minimum separation.
+    case = Scenarios.WarehousePermissionTickResponse
+    site = case.site
+    result = calc_fixed_priority_response_time(
+        site.enforcer_wcet, [(site.enforcer_deadline, site.enforcer_interference)],
+        blocking=site.enforcer_blocking, deadline=site.enforcer_deadline,
+    )
+    assert result["response"] == case.result.response == Q_(340, "us")
+    assert site.enforcer_deadline - result["response"] == Q_(60, "us")
+    assert result["meets_deadline"]
+
+
+def test_fixed_priority_intervention_verifier():
+    from mlsysim import Embodied, Scenarios
+
+    # 14_intervention charges the permission tick against each verification batch.
+    site = Embodied.Scenario.WarehouseAisle
+    auth = Scenarios.WarehouseRemoteCommandAuthentication.result
+    tasks = [(site.t_tick, site.enforcer_wcet)]
+    single = calc_fixed_priority_response_time(auth.verify_time, tasks)
+    assert single["response"].m_as("ms") == pytest.approx(2.55)
+    for deadline, forgeries, before_ms, after_ms in [
+        (auth.deadline_after_admission, 15, 36.0, 38.55),
+        (auth.deadline, 41, 98.55, 100.85),
+    ]:
+        previous = calc_fixed_priority_response_time(forgeries * auth.verify_time, tasks, deadline=deadline)
+        assert previous["meets_deadline"]
+        assert previous["response"].m_as("ms") == pytest.approx(before_ms)
+        batch = (forgeries + 1) * auth.verify_time
+        assert not calc_fixed_priority_response_time(batch, tasks, deadline=deadline)["meets_deadline"]
+        assert calc_fixed_priority_response_time(batch, tasks)["response"].m_as("ms") == pytest.approx(after_ms)
+
+    # The MAC-only flood first misses with 5634 forgeries plus the veto.
+    for packets, fits in [(5634, True), (5635, False)]:
+        result = calc_fixed_priority_response_time(
+            packets * auth.mac_time, tasks, deadline=auth.deadline_after_admission,
+        )
+        assert result["meets_deadline"] is fits
+
+
+def test_fixed_priority_stops_at_first_deadline_miss():
+    us = ureg.microsecond
+    # 5 -> 7 -> 9 -> 10 -> 10. The first miss proves failure before convergence.
+    tasks = [(4 * us, 1 * us), (6 * us, 1 * us)]
+    result = calc_fixed_priority_response_time(5 * us, tasks, deadline=8 * us)
+    assert result == {"response": 9 * us, "converged": False, "meets_deadline": False}
+    assert calc_fixed_priority_response_time(5 * us, tasks)["response"] == 10 * us
+
+
+@pytest.mark.parametrize("execution", [2, 3])
+def test_fixed_priority_saturated_processor(execution):
+    us = ureg.microsecond
+    tasks = [(4 * us, 2 * us), (4 * us, execution * us)]
+    result = calc_fixed_priority_response_time(1 * us, tasks, deadline=10 * us)
+    assert result == {"response": math.inf * us, "converged": False, "meets_deadline": False}
+    assert calc_fixed_priority_response_time(0 * us, tasks)["response"] == 0 * us
+
+
+def test_fixed_priority_input_bounds_and_release_boundary():
+    us = ureg.microsecond
+    result = calc_fixed_priority_response_time(Q_(0.1, "ms"), [(300 * us, 200 * us)])
+    assert result["response"] == 300 * us
+    for period, execution in [(0, 1), (1, -1), (1, math.inf)]:
+        with pytest.raises(ValueError):
+            calc_fixed_priority_response_time(1 * us, [(period * us, execution * us)])
 
 
 def test_axi_fifo_contention_distinguishes_tile_from_transaction_and_bypass():

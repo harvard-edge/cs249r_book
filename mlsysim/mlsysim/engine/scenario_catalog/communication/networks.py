@@ -14,12 +14,12 @@ from ... import scenario_types as _st
 
 SpineOpticsTraining10K = _st.LinkBuildoutScenario(
     name="Spine-layer optics for a 10,000-GPU cluster",
-    description="Two optical spine links per GPU, each priced as one optical link and powered by one "
-    "selected 400G pluggable module (the opposite end excluded).",
+    description="Two optical spine links per GPU, each with a 400G pluggable module at both ends."
+    " Price and power cover the two modules, not the fiber.",
     fleet=_Clusters.Training_10K,
     links_per_device=2,  # scenario assumption: spine-layer optical links per accelerator
     cost_per_link=_Infrastructure.Pricing.Network.OpticsPerLinkUsd.rate,
-    power_per_link=_SwitchFabric.OpticsPluggable400G,
+    power_per_link=2 * _SwitchFabric.OpticsPluggable400G,  # one module at each end
 )
 
 
@@ -60,7 +60,7 @@ AlphaBetaHdrNdrSmallMessage = _st.AlphaBetaScenario(
 RingAllReduceAcross4to1Spine = _st.OversubscriptionScenario(
     name="Ring AllReduce across a 4:1 spine on 1,024 GPUs",
     description="Ranks alternate between the halves, so every ring edge crosses the cut; 5 GB per GPU, "
-    "30 percent of the step communicating, a $300M cluster. The worst-case placement.",
+    "30 percent of the step communicating, a $50M cluster. The worst-case placement.",
     fleet=_Clusters.Training_1K,
     link_bandwidth=_Fabrics.InfiniBand_NDR.bandwidth,
     oversubscription_ratio=_Fabrics.InfiniBand_NDR_Oversub4to1.oversubscription_ratio,

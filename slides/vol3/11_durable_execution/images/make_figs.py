@@ -244,11 +244,11 @@ def crashrun():
                 if att == 1:
                     s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'tool', rx=4)
                     s.text(x0 + t * sc + 7, y + 52, 'job_tests_1', 22, ROLE['tool'][2])
-                    s.text(x0 + t * sc + 7, y + 78, 'launched', 22, ROLE['tool'][2])
+                    s.text(x0 + t * sc + 7, y + 78, 'logged', 22, ROLE['tool'][2])
                 elif k >= 2:
                     if ev == 'job_launched':
                         s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'fault', rx=4)
-                        s.text(x0 + t * sc + 24, y - 36, f'{job} launched again', 22, ROLE['fault'][2], anchor='end', weight='bold')
+                        s.text(x0 + t * sc + 24, y - 36, f'{job} logged', 22, ROLE['fault'][2], anchor='end', weight='bold')
                     else:
                         s.rect(x0 + t * sc - 6, y - 26, 26, 52, 'memory', rx=4)
                         s.text(x0 + t * sc + 24, y - 36, 'job_tests_1 found, reused', 22, ROLE['memory'][2], anchor='end', weight='bold')
@@ -323,7 +323,7 @@ def groupcommit():
     ax.minorticks_off()
     ax.set_ylim(0.03, 9)
     ax.tick_params(labelsize=12)
-    ax.text(ks[-1], flush[-1] * 1.35, 'each intent waits for the whole flush', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
+    ax.text(ks[-1], flush[-1] * 1.65, 'median flush time', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
     ax.text(ks[0], 0.075, 'storage work per intent:\n3.1 ms to 0.057 ms', ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['memory'])
     ax.set_xlabel('Intents per flush (batch size)')
     ax.set_ylabel('Time (ms)')

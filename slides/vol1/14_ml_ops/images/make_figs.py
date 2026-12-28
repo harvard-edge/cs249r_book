@@ -225,7 +225,7 @@ for k in (1, 2):
     p.append(text(888, 30, 'change A: revalidate B, C, D', 23, C['danger'], anchor='end'))
     if k == 2:
         p.append(text(12, 238, 'Zillow Offers, Q3 2021: the chain runs through the world', 24, C['neutral'], 'bold', 'start'))
-        xs = chain(p, 256, [('Forecast', 'home prices'), ('Purchase', '9,680 homes'), ('Inventory', '9,790 + 8,172'), ('Write-down', '$304 million')], C['danger'], C['danger_l'])
+        xs = chain(p, 256, [('Forecast', 'home prices'), ('Purchase', '9,680 homes'), ('In inventory', '9,790 homes'), ('Write-down', '$304 million')], C['danger'], C['danger_l'])
         p.append(path(f'M {xs[0] + 98} 338 C {xs[0] + 98} 410, {xs[1] + 98} 410, {xs[1] + 98} 342', C['neutral'], 2.5, 'n', '7 5'))
         p.append(text(xs[1] + 140, 420, 'revised forecast: homes already bought', 23, C['neutral'], anchor='start'))
     save_svg(p, f'cascade_step{k}.svg')

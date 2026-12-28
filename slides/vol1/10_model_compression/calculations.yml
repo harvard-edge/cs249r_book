@@ -1,0 +1,74 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/10_model_compression/10_model_compression.qmd
+calculations:
+  - id: phone-read-power
+    values:
+      weights: CompressionDeploymentScale.llm_7b_mem_fp16.m_as("GB")
+      cost: Hardware.Tech.Memory.DRAM.energy_per_byte.m_as("pJ/B")
+      bandwidth: CompressionDeploymentScale.phone_bw.m_as("GB/s")
+      energy: CompressionDeploymentScale.token_stream_energy.m_as("J")
+      power: CompressionDeploymentScale.token_stream_power.m_as("W")
+    lines:
+      - '\text{read energy: } <weights>\ \text{GB} \times <cost>\ \text{pJ/B} = <energy:.2f>\ \text{J}'
+      - '\text{power: } <energy:.2f>\ \text{J} / (<weights>\ \text{GB} / <bandwidth>\ \text{GB/s}) = <power:.3f>\ \text{W}'
+  - id: csr-storage
+    values:
+      rows: {given: 3, source: "PyTorch transcript in 10_model_compression.tex, nn.Linear(3, 3) and weight.shape"}
+      columns: {given: 3, source: "PyTorch transcript in 10_model_compression.tex, weight.shape"}
+      survivors: {given: 4, source: "Four nonzero entries in the pruned tensor in the PyTorch transcript in 10_model_compression.tex"}
+      value: BYTES_FP32.m_as("B")
+      index: BYTES_INT64.m_as("B")
+      csr: mlsysim.physics.memory.calc_csr_bytes(survivors, rows, BYTES_FP32, BYTES_INT64).m_as("B")
+      dense: rows * columns * value
+    lines:
+      - '\text{CSR bytes} = \text{survivors} \times (\text{value bytes} + \text{index bytes}) + (\text{rows} + 1) \times \text{index bytes}'
+      - '\text{CSR: } (<survivors> \times (<value> + <index>) + (<rows> + 1) \times <index>)\ \text{B} = <csr>\ \text{B}'
+      - '\text{dense: } <rows> \times <columns> \times <value>\ \text{B} = <dense>\ \text{B}'
+  - id: sparse-break-even
+    values:
+      value: SparseFormatBreakEven.value_bytes.m_as("B")
+      index: SparseFormatBreakEven.index_bytes.m_as("B")
+      csr: 100 * SparseFormatBreakEven.csr_break_even
+      coo: 100 * SparseFormatBreakEven.coo_break_even
+    lines:
+      - '\text{zero fraction at equality} = 1 - \text{dense bytes per weight} / \text{bytes per survivor}'
+      - '\text{CSR: } 1 - <value> / (<value> + <index>) = <csr>\% \qquad \text{COO: } 1 - <value> / (<value> + 2 \times <index>) \approx <coo:.1f>\%'
+  - id: channel-steps
+    values:
+      before: ChannelTileAlignment.channels_before
+      after: ChannelTileAlignment.channels_after
+      aligned: ChannelTileAlignment.aligned_channels
+      width: ChannelTileAlignment.tile_channels
+      steps: (before + width - 1) // width
+      aligned_steps: aligned // width
+    lines:
+      - '\text{steps: } \lceil <before> / <width> \rceil = \lceil <after> / <width> \rceil = <steps> \qquad \lceil <aligned> / <width> \rceil = <aligned_steps>'
+  - id: teacher-softening
+    values:
+      cat: {given: 0.85, source: "10_model_compression.qmd, fig-kd-targets, cat probability at T = 1"}
+      dog: {given: 0.10, source: "10_model_compression.qmd, fig-kd-targets, dog probability at T = 1"}
+      fox: {given: 0.05, source: "10_model_compression.qmd, fig-kd-targets, fox probability at T = 1"}
+      temperature: {given: 4, source: "10_model_compression.tex, DistilBERT frame credit and green bars in images/kd_step3.svg"}
+      cat_root: cat ** (1 / temperature)
+      dog_root: dog ** (1 / temperature)
+      fox_root: fox ** (1 / temperature)
+      total: cat_root + dog_root + fox_root
+      softened: mlsysim.physics.agents.calc_tempered_softmax([math.log(cat), math.log(dog), math.log(fox)], temperature)
+      cat_pct: 100 * softened[0]
+      dog_pct: 100 * softened[1]
+      fox_pct: 100 * softened[2]
+    lines:
+      - '<cat:.2f>^{1/<temperature>} + <dog:.2f>^{1/<temperature>} + <fox:.2f>^{1/<temperature>} \approx <total:.4f>'
+      - '<cat_root:.4f>/<total:.4f> \approx <cat_pct:.0f>\% \quad <dog_root:.4f>/<total:.4f> \approx <dog_pct:.0f>\% \quad <fox_root:.4f>/<total:.4f> \approx <fox_pct:.0f>\%'
+  - id: fusion-traffic
+    values:
+      feature: FusionCalc.feat_map.m_as("B")
+      weights: FusionCalc.weights.m_as("B")
+      norm: FusionCalc.bn_params.m_as("B")
+      before: ConvFusionCalc.unfused_transfers
+      after: ConvFusionCalc.fused_transfers
+      total: round(FusionCalc.total_unfused.m_as("B"))
+      cut: 100 * FusionCalc.traffic_reduction
+    lines:
+      - '\text{unfused: } (<before> \times <feature:,> + <weights:,> + <norm:,>)\ \text{B} = <total:,>\ \text{B}'
+      - '\text{cut: } ((<before> - <after>) \times <feature:,> + <norm:,>) / <total:,> \approx <cut:.1f>\%'

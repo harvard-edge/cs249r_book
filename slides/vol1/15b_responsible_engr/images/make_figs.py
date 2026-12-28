@@ -175,7 +175,7 @@ for k in (1, 2):
     ax1.spines['left'].set_visible(False)
     ax1.set_xlabel('Three-year cost (US$ millions)')
     a = 1.0 if k == 2 else 0.0
-    for y, (name, v, ck) in zip((1, 0), ((f'{12} training cycles', 1.5, 'neutral'), ('3 years of inference', 97.3, 'compute'))):
+    for y, (name, v, ck) in zip((1, 0), ((f'{12} training cycles', 1.536, 'neutral'), ('3 years of inference', 97.3, 'compute'))):
         ax2.barh(y, v, height=0.6, color=C[ck], alpha=a)
         ax2.text(-0.01, y, name, transform=ax2.get_yaxis_transform(), ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
         ax2.text(v + 1.5, y, f'{v:g} t', va='center', fontsize=11, fontweight='bold', color=C[ck], alpha=a)
@@ -271,7 +271,7 @@ ax.tick_params(axis='x', labelsize=12)
 ax.set_xlabel('Batch of 256, MB (log)', fontsize=12)
 sp.save(fig, out / 'dpsgd_step1.svg')
 bar_steps('dp_accuracy', [('CIFAR-10, no privacy', 95.0, 'neutral', 'above 95%', 1), ('CIFAR-10, ε = 8, from scratch', 81.4, 'danger', '81.4%: over 13 points lower', 1), ('ImageNet, ε = 8, pre-trained', 86.7, 'data', '86.7%', 2), ('Same model, no privacy', 88.5, 'neutral', '88.5%: 1.8 points higher', 2)], 2, (5.4, 2.0), 150, 'Top-1 accuracy (%)', label_size=11, xticks=range(0, 101, 20))
-bar_steps('kws_bytes', [('One hour of raw audio', 115.2, 'danger', '115.2 MB', 1), ('One model update', 0.8, 'data', '0.8 MB, 144× smaller', 1)], 1, (3.7, 1.25), 20000, 'Bytes leaving the home (MB, log scale)', log=True, xmin=0.1)
+bar_steps('kws_bytes', [('Raw audio (1 h, comparison)', 115.2, 'danger', '115.2 MB', 1), ('One model update', 0.8, 'data', '0.8 MB, 144× smaller', 1)], 1, (3.7, 1.25), 20000, 'Data size (MB, log scale)', log=True, xmin=0.1)
 bar_steps('audit', [('Credit: 25 months, 256 B each', 194.8, 'memory', '195 GB', 1), ('DLRM: 1 year, 256 B each', 18688.0, 'memory', '18.7 TB', 2), ('DLRM: 1 year, full input', 975572.0, 'danger', '976 TB, 52×', 2)], 2, (5.8, 1.8), 300000000.0, 'Audit log size (GB, log scale)', log=True, xmin=10, note='256 B per record is an assumption; DLRM input as in MLPerf DLRM (constructed)')
 FONT = 'font-family="Helvetica, Arial, sans-serif"'
 
@@ -315,7 +315,7 @@ class Svg:
             name = f'{stem}_step{k}.svg' if steps > 1 else f'{stem}.svg'
             (out / name).write_text(svg)
 g = Svg(900, 140)
-boxes = [('10M users × 20 items', '200M inferences\na day', 1), ('× 10 ms each', '556 GPU-hours\na day', 2), ('÷ 24 hours', '23.1 GPUs\nalways on', 3), ('× $2.50 an hour', '$507K\na year', 4)]
+boxes = [('10M users × 20 items', '200M inferences\na day', 1), ('× 10 ms each', '556 GPU-hours\na day', 2), ('÷ 24 hours', '23.1 GPUs\nalways on', 3), ('× 8,760 h × $2.50/h', '$507K\na year', 4)]
 for i, (op, res, first) in enumerate(boxes):
     x = 10 + i * 225
     g.text(x + 100, 26, op, 22, C['neutral'], 'bold', first=first)

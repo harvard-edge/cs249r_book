@@ -176,6 +176,11 @@
 
     That floor assumes efficient software. The gray bar shows the same step launched from Python one operation at a time, which is why servers replay a recorded sequence of operations with one launch (CUDA Graphs, Lecture 7).
 
+    \notecue{Work it out}{For one Llama 3 8B prompt, assume 16,322.144 GFLOP for linear layers and half-prompt attention. Also assume 40\% of FP16 peak and 0.010 ms for dispatch.
+      \[\begin{gathered}% calc: prefill
+        \text{Prefill} = 16{,}322.144\ \text{GFLOP} / (0.40 \times 989\ \text{TFLOP/s}) + 0.010\ \text{ms} \approx 41.3\ \text{ms}
+      \end{gathered}\]}
+
     The bottom bar shows what one conversation leaves unused. With 4-bit weights, Llama 3 8B reads about 4.2 GB for each token, which takes 1.25 ms. A 20 ms target leaves the other 18.8 ms free for more conversations to share the same weight read.
   }
 \end{frame}
@@ -230,6 +235,11 @@
     \mlsysnotemeta{2.5 min}{Core}%
     When several conversations decode together, the GPU reads the weights once for all of them. The KV caches cannot be shared this way. Each conversation has its own history, and the model must read that history at every step. For GPT-2 XL, the weights are 3 GB, and a conversation with a full context adds 0.31 GB at 307.2 KB per token. One conversation therefore reads 3.3 GB per step, which takes 1.0 ms at 3.35 TB/s. Now let 32 such conversations share the step. How much longer does each user wait for a token?
 
+    \notecue{Work it out}{Assume peak bandwidth without dispatch.
+      \[\begin{gathered}% calc: decode-batch
+        (3 + 32 \times 0.3145728)\ \text{GB} / (3.35\ \text{GB/ms}) \approx 3.9004\ \text{ms} \qquad 32 / (3.9004\ \text{ms}) \approx 8{,}204\ \text{tokens/s}
+      \end{gathered}\]}
+
     \notecue{Check}{The answer is B, about four times. The step still reads the weights once, but it now reads 32 caches, and those make up 77 percent of the bytes. Answer A would be right if every conversation brought its own copy of the weights. Answer C remembers the shared weights and leaves out the caches. The batch is still a good trade, because the server produces eight times as many tokens per second.}
 
     \notecue{Watch for}{An image request in Part 1 left nothing behind after its pass. A conversation keeps its cache, which grows with every token.}
@@ -244,6 +254,12 @@
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The batch of 32 made each user wait longer and made the server more productive. This curve follows that trade as the batch keeps growing. At the left, more conversations share the same weight read, so throughput rises and the TPOT hardly changes. Further right, the caches make up most of what each step reads. Each new conversation then lengthens the step almost as much as it adds tokens, so throughput levels off while the TPOT climbs.
+
+    \notecue{Work it out}{Shared weights take 3 GB, and each conversation uses 0.3145728 GB of cache. Bytes are read at 3.35 GB/ms, and memory holds 85.89934592 GB with no workspace reserved. Count the weights and caches against both the bytes read and the memory.
+      \[\begin{gathered}% calc: batch-limits
+        \text{Deadline: } \lfloor(20\ \text{ms} \times 3.35\ \text{GB/ms} - 3\ \text{GB}) / (0.3145728\ \text{GB})\rfloor = 203\\
+        \text{Memory: } \lfloor(85.89934592 - 3) / 0.3145728\rfloor = 263
+      \end{gathered}\]}
 
     Two limits decide how far along the curve a server can go. A 20 ms target stops it at 203 conversations. Memory stops it at 263, and would be the first limit under a looser target such as 40 ms. Splitwise found that throughput also rose with batch size on a server with eight H100s. When a tighter deadline rules out the larger batches, throughput can fall. That gives us one possible explanation for the opening puzzle.
 
@@ -288,6 +304,12 @@
     A deadline tells us how large the batch may be. Keeping it full is a separate problem, because answers differ in length and the server learns a length only when the model emits its end-of-sequence token.
 
     In this example the server has four slots, and each request produces one token per step. A slot-step is one slot for one step, busy or idle. The number beside each letter is the length of its answer. Part 1's way of batching chooses four requests and keeps them together until all have finished. Request A is done after 10 steps, but B needs 100, so A's slot does nothing for 90 steps. The hatched areas show this idle time, which is nearly half of the first batch. Requests E to H could have used it. Instead they start at step 100, and the last of them finishes at step 150.
+
+    \notecue{Work it out}{Count idle slots in available time.
+      \[\begin{gathered}% calc: fixed-batches
+        \text{Slot utilization} = \text{answer tokens} / (\text{slots} \times \text{total steps})\\
+        (10 + 100 + 40 + 60 + 30 + 50 + 20 + 40) / [4 \times (100 + 50)] \approx 58\%
+      \end{gathered}\]}
 
     \notecue{Watch for}{Idle slots do more than waste the GPU. Every waiting request pays for them in its TTFT.}
   }
@@ -366,9 +388,14 @@
     \mlsysnotemeta{3.5 min}{Core}%
     Continuous batching keeps the slots full. Suppose most tokens arrive on time, and then every conversation pauses at the same moment. The measurement on the left summarizes the gaps between tokens, called inter-token latency or ITL. Consider Llama 3 8B serving 32 conversations. A normal step takes 2.8 ms, far inside a 20 ms target. It reads the weights and 32 caches of 1,256 tokens. What could make all 32 wait at once?
 
+    \notecue{Work it out}{A decode step reads 4.015 GB of weights and 131,072 bytes per cached token at 3.35 GB/ms. That step takes 2.771 ms. Prefill takes 41.269 ms, and each chunk adds one decode step.
+      \[\begin{gathered}% calc: chunked-prefill
+        \text{First token} = 41.269\ \text{ms} + 4 \times 2.771\ \text{ms} \approx 52.4\ \text{ms}
+      \end{gathered}\]}
+
     \notecue{Check}{A new conversation has arrived, and its prompt must be processed before it can join. Run in one step, a 1,000-token prompt makes that step 44 ms long, and everyone else waits for it. One shared step can delay all 32 streams. Sarathi-Serve, a 2024 system, splits the prompt into chunks and adds one chunk to each decode step. With four chunks, the estimated time per step falls to 13.1 ms, leaving room under the 20 ms target. The newcomer pays a little, because its own first token comes 8 ms later.}
 
-    \notecue{Watch for}{The step times in the chart are calculated floors. Each chunk adds a quarter of the 41.3 ms prefill. Only the ITL and the Sarathi-Serve gain are measured.}
+    \notecue{Watch for}{The decode time is a bandwidth floor. Steps with prefill are estimates at 40\% of peak FP16. Each chunk adds a quarter of the 41.3 ms prefill. Only the ITL and the Sarathi-Serve gain are measured.}
   }
 \end{frame}
 
@@ -532,11 +559,11 @@
     \end{column}
   \end{columns}
   \vspace{0.2cm}
-  \centering{\small Goodput: requests/s that meet both TTFT and TPOT for 90\% of requests. 512 tokens in, 64 out.}
+  \centering{\small Goodput: peak requests/s with 90\% meeting both TTFT and TPOT. 512 tokens in, 64 out.}
   \mlsyscredit{Zhong et al., ``DistServe,'' OSDI 2024, Fig.~1 and \S1 (13B model, one 80 GB A100). Photo: Nvidia, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The authors of DistServe first measured what sharing a GPU costs. They ran a 13B model on one A100 and counted goodput, the requests per second that meet both deadlines. A late answer does not count. Doing both jobs, the GPU managed 1.6 requests per second. It managed 5.6 when it did only prefill and 10 when it did only decode.
+    The authors of DistServe first measured what sharing a GPU costs. They ran a 13B model on one A100 and counted goodput, the highest request rate that meets both deadlines for 90 percent of requests. Doing both jobs, the GPU managed 1.6 requests per second. It managed 5.6 when it did only prefill and 10 when it did only decode.
 
     A GPU with two jobs has less time for each, but dividing its time explains only part of this loss. The rest comes from interference. An arriving prompt delays the conversations being decoded, as we saw in Section 2, and the running conversations delay the new prompt. To meet both deadlines, the server must keep more of its capacity idle. The two phases also work best with different batch sizes, and one GPU has to compromise.
 
@@ -617,6 +644,12 @@
 
     The bars apply this to GPT-2 XL, with 300 W added for the host machine. At batch 32 the server draws about the same power as at batch 1 and produces about eight times as many tokens, so each token costs about one-eighth of the energy.
 
+    \notecue{Work it out}{Use the sixteen-request reading for batch 32.
+      \[\begin{gathered}% calc: joules-per-token
+        \text{Batch 1: } (485 + 300)\ \text{W} / (1{,}011\ \text{tokens/s}) \approx 0.78\ \text{J/token}\\
+        \text{Batch 32: } (517 + 300)\ \text{W} / (8{,}204\ \text{tokens/s}) \approx 0.10\ \text{J/token}
+      \end{gathered}\]}
+
     In a full service, batching is one saving among several. Google reported that the energy for a median Gemini text prompt fell 33 times in a year. Most of that came from changes to the models, and a factor of 1.4 came from keeping machines busier.
 
     \notecue{Watch for}{The bars are derived. They assume that the chapter's power readings, taken on another model, also hold for GPT-2 XL and at batch 32.}
@@ -689,6 +722,11 @@
 
     \notecue{Check}{The limits are the TPOT target, cache memory, and long prompts that interrupt decode. If TPOT limits the batch at 40 ms, fitting more caches alone will not help. The server must spend less time per output token. It can shorten the step or produce more tokens in each step.}
 
+    \notecue{Work it out}{Pool eight 80 GiB memories and subtract 140.0 GB of Llama 2 70B weights. Each stream caches 1,256 tokens at 327,680 bytes per token.
+      \[\begin{gathered}% calc: resident-streams
+        \lfloor(8 \times 80 \times 2^{30} - 140.0 \times 10^{9})\ \text{B} / (1{,}256 \times 327{,}680\ \text{B})\rfloor = 1{,}329
+      \end{gathered}\]}
+
     \notecue{Watch for}{The 1,330 assumes 16-bit weights, a 16-bit cache, and conversations of 1,256 tokens. With both the weights and the cache in 8 bits it would be about 3,000, still below 6,181.}
   }
 \end{frame}
@@ -756,6 +794,7 @@
     \item Zhong et al., ``DistServe,'' OSDI 2024: separate prefill and decode pools.
     \item Patel et al., ``Splitwise,'' ISCA 2024: latency, batching, and power by phase.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The reading covers the chapter's sections on language models and its Llama 3 8B case study. Napkin Math 13.5 and equation 13 are worth working by hand, because they are the energy and speculative-decoding calculations from this lecture. Section 13.10.7 also covers a case we left out, a model too large for one GPU that is split across several in the same server. The three interactive figures go with our slides on chunked prefill, the memory budget, and paging.
@@ -773,7 +812,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} ML OPERATIONS, PART 1}}\\[0.5cm]
-      {\Large\bfseries When a service stays available and meets its latency targets, how do we verify that its predictions remain accurate?}
+      {\Large\bfseries When a service stays available and meets its latency targets, how do we verify that its predictions remain accurate?\par}
     \end{column}
   \end{columns}
   \note{%

@@ -313,6 +313,12 @@
   \mlsysnotemeta{2.5 min}{Core}%
   The size of that effect is easier to see with five tokens than with a whole vocabulary. These scores are made up, and they stay fixed throughout. At temperature 1 the top token holds 78.4\% of the probability. Predict its share when the temperature is cut in half.
 
+  \notecue{Work it out}{Subtract 12 from each of the five logits and divide by 0.5 before exponentiating, so the leading weight is one.
+  \[\begin{gathered}% calc: temperature
+    p(v_1) = \text{leading weight} / \text{total weight}\\
+    1 / (1 + \exp(-3) + \exp(-6) + \exp(-12) + \exp(-18)) \approx 0.9503
+  \end{gathered}\]}
+
   \notecue{Check}{The answer is B. Dividing the scores by 0.5 doubles every gap between them. Softmax is exponential, so a doubled gap has a large effect, and the top token rises to 95.0\%. This is why 80\% is too small a change. The other four tokens still share 5.0\%, so C is wrong too. They disappear only when the temperature reaches zero, a setting called greedy decoding that always takes the top token. The probability left on the other tokens is what makes repeated calls differ, and Lecture 3 will put that variety to use.}}
 \end{frame}
 
@@ -334,7 +340,16 @@
   \mlsyscredit{Hugging Face transformers 5.20.1, src/transformers/generation/logits\_process.py, TopPLogitsWarper.\_\_call\_\_ (lines 543 to 555; type hints and two comments dropped, two lines wrapped).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Neither temperature nor top-$p$ asked whether the file exists, and the code shows why they could not. This is the top-$p$ filter from Hugging Face \texttt{transformers}, a widely used Python library for running language models. It sorts the scores, adds up the probabilities, and finds the tokens in the unlikely tail. The highlighted call sets the scores of those tokens to minus infinity, so they can never be chosen. The function works from the token scores and a threshold. Nobody passes it the file system, the task's permissions, or the result of a test. A filter that sees only scores can change which replies are likely, but it has no means of knowing which one is right. That has to come from checks made on the reply.}
+  Neither temperature nor top-$p$ asked whether the file exists, and the code shows why they could not. This is the top-$p$ filter from Hugging Face \texttt{transformers}, a widely used Python library for running language models. It sorts the scores, adds up the probabilities, and finds the tokens in the unlikely tail. The highlighted call sets the scores of those tokens to minus infinity, so they can never be chosen. The function works from the token scores and a threshold.
+
+  \notecue{Work it out}{At temperature 1, apply softmax to the logits $[12, 10.5, 9, 6, 3]$ for $v_1$ through $v_5$. With top-$p$ of 0.90, the combined probability of $v_3$ through $v_5$ fits within the limit. Adding $v_2$ would exceed it, so remove only $v_3$ through $v_5$.
+  \[\begin{gathered}% calc: top-p
+    \text{Tail mass} \le 1 - \text{top-}p \qquad \text{New share} = \text{old share} / \text{retained mass}\\
+    0.0411 \le 0.10 < 0.0411 + 0.1749\\
+    p(v_1) \approx 0.7840 / 0.9589 \approx 81.8\% \qquad p(v_2) \approx 0.1749 / 0.9589 \approx 18.2\%
+  \end{gathered}\]}
+
+  Nobody passes it the file system, the task's permissions, or the result of a test. A filter that sees only scores can change which replies are likely, but it has no means of knowing which one is right. That has to come from checks made on the reply.}
 \end{frame}
 
 \begin{frame}{Sharing a batch changed 98.8\% of one request's logits}
@@ -645,6 +660,13 @@
   \mlsysnotemeta{2.5 min}{Core}%
   The photograph helps to explain why reading and writing differ. The processor is the large chip in the center, and the model's weights are kept in the four memory stacks beside it. To process a token, the processor must fetch the weights and do arithmetic with them. When it reads a prompt, a phase called prefill, it fetches the weights once and applies them to thousands of tokens together, so the arithmetic sets the pace. When it writes, a phase called decode, it produces one token at a time, because each token depends on the one before. It has to fetch all the weights again for every token, so the memory sets the pace. On the reference system, one output token takes as long as about 295 prompt tokens. On the repair agent's first turn, 200 output tokens take 4.215 s, while the prompt of 8,000 tokens takes only 0.571 s.
 
+  \notecue{Work it out}{The prefill and decode estimates give lower limits in seconds per token. Prefill supplies the logits for the first reply token. The budget still allows one decode step per reply token, including the first.
+  \[\begin{gathered}% calc: first-call
+    \text{Work} = \text{prompt tokens} \times \text{prefill time} + \text{reply tokens} \times \text{decode time}\\
+    8{,}000 \times 0.00007135\ \text{s} + 200 \times 0.021075\ \text{s} \approx 4.786\ \text{s}\\
+    \text{Reply share: } 4.215 / 4.786 \approx 88.1\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{These are lower limits for one request served alone. When a server batches many requests, they share each reading of the weights.}}
 \end{frame}
 
@@ -678,6 +700,12 @@
   \mlsysnotemeta{2 min}{Core}%
   The claim that writing costs more than reading came from a formula, so we compare it with real data. On the left is our small model on a laptop. An output token took about 35 times as long as a prompt token. The ratio differs from 295 because that figure is for the reference accelerator with 8-bit weights, and this is a laptop processor with 32-bit weights, but the direction is the same. On the right is a record of code-completion requests served by Microsoft's Azure cloud in 2023. A typical request sent 1,469 tokens and received 13, so nearly all the traffic was input. When we price those tokens at the reference rates, output still takes about 80\% of the time. Both charts use logarithmic scales, so the gaps are larger than the bars suggest.
 
+  \notecue{Work it out}{The trace totals are 98.7\% input and 1.3\% output. The reference figure is the ratio of decode time to prefill time for one request served alone. Use the trace totals instead of the separate medians, and weight each output token by that ratio.
+  \[\begin{gathered}% calc: trace-share
+    \text{Output share} = \text{weighted output} / (\text{input} + \text{weighted output})\\
+    (1.3 \times 295.373) / (98.7 + 1.3 \times 295.373) \approx 79.6\%
+  \end{gathered}\]}
+
   \notecue{Watch for}{The 80\% is calculated from the recorded token counts and our reference rates. It was not timed on Azure's machines.}}
 \end{frame}
 
@@ -706,6 +734,12 @@
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   A code completion ends after one call, but an agent keeps going. The model remembers nothing between calls, so the runtime sends the whole history every time, and the history keeps growing. This is the 30-turn puzzle from Lecture 0, and the answer is 892,500 tokens of input. Now predict how many times larger the total is after 60 turns.
+
+  \notecue{Work it out}{With prefixes cached and decode state discarded, only the first $H-1$ blocks of reply and observation tokens reach another prompt.
+  \[\begin{gathered}% calc: fresh-prefill
+    \text{Fresh tokens} = S_0 + (H - 1) \times \Delta\\
+    8{,}000 + (30 - 1) \times 1{,}500 = 51{,}500 \qquad 8{,}000 + (60 - 1) \times 1{,}500 = 96{,}500
+  \end{gathered}\]}
 
   \notecue{Check}{The answer is B. Doubling the turns doubles the number of times the first prompt is sent, and A would be right if nothing else were sent. The added history grows about fourfold, because there are twice as many turns and each carries about twice as much, and that is where C comes from. The total falls between the two. The green line shows a way to avoid the repeated work. With prefix reuse, a service keeps what it computed for the unchanged part of the prompt, so only new tokens need prefill. That work grows 1.9$\times$.}
 
@@ -819,6 +853,7 @@
     \item Pope et al., ``Efficiently Scaling Transformer Inference,'' MLSys 2023: prefill and decode floors.
     \item Huang et al., ``LLMs Cannot Self-Correct Reasoning Yet,'' ICLR 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   The chapter gives the full derivations behind this lecture, and its four Napkin Math examples are best worked by hand. Section 2.5.2 covers the danger of truncated commands. The two interactive figures cover early rejection and the time to first token. Among the papers, Birrell and Nelson explain why a caller cannot always know whether a remote call ran. Holtzman and colleagues introduced top-$p$ sampling after finding that always choosing the likeliest text leads to repetition. Willard and Louf show how to build grammar masks efficiently. Pope and colleagues develop the prefill and decode costs in full. Huang and colleagues tested whether models can correct their own reasoning.
@@ -834,7 +869,7 @@
     \end{column}
     \begin{column}{0.62\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} TEST-TIME COMPUTE}}\\[0.5cm]
-      {\LARGE\bfseries When is another token, candidate, check, or model call worth its cost?}
+      {\LARGE\bfseries When is another token, candidate, check, or model call worth its cost?\par}
     \end{column}
   \end{columns}
   \note{%

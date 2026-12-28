@@ -240,6 +240,12 @@
 
     The drawing on the left shows the price when the prefix breaks on every turn. Each row repeats the earlier turns and adds one more, so storage grows with the square of the number of turns. At 30 turns it can reach 15.5 times the size of one transcript.
 
+    \notecue{Work it out}{Each turn adds 1,500 tokens, so the 30 prefixes contain an average of $(1+30)/2$ turns each.
+    \[\begin{gathered}% calc: prefix-expansion
+      \text{separate tokens} = 1{,}500 \times 30 \times (30 + 1) / 2 = 697{,}500\\
+      \text{expansion} = 697{,}500 / (1{,}500 \times 30) = 697{,}500 / 45{,}000 = 15.5
+    \end{gathered}\]}
+
     The chart on the right shows the same repetition in 500 real runs. Added over all the calls in a run, the median input is about a hundred times the median output. The text we could train on is a very small part of what the model reads.
   }
 \end{frame}
@@ -308,9 +314,16 @@
     \mlsysnotemeta{1.5 min}{Core}%
     The mask may look like a refinement, so it is worth seeing what happens without it. The chapter works through an illustrative example of 16,384 tokens, and the lower bar shows how they divide. Observations fill 77.1 percent. The tokens we want to teach number only 800.
 
-    Without a mask, the loss is an average over every predicted token, so those 800 must share it with everything else. Each one counts for 20.5 times less than it would with the mask. Most of the training signal then goes to predicting file paths and stack traces, which the deployed model never needs to write.
+    Without a mask, the loss is an average over every predicted token, so those 800 must share it with everything else. Each one counts for 20.5 times less than it would with the mask. Most prediction positions then belong to observations, so the model learns to reproduce tool output such as stack traces.
 
     The upper bar also selects the model's rationale, its intermediate reasoning, as a target. More of the example is then trained, and the dilution falls to 7.4 times.
+
+    \notecue{Work it out}{Of 960 response tokens, the mask excludes 160 from the refused edit. It can also include all 1,400 reviewed rationale tokens. The first stored token has no predecessor.
+    \[\begin{gathered}% calc: target-dilution
+      \text{targets} = 960 - 160 = 800 \qquad \text{share} = 800 / 16{,}384 \approx 4.9\%\\
+      \text{dilution} = (16{,}384 - 1) / 800 = 16{,}383 / 800 \approx 20.5\\
+      \text{with rationale: } 16{,}383 / (800 + 1{,}400) \approx 7.4
+    \end{gathered}\]}
 
     \notecue{Watch for}{Masking does not cut the computation by the same factor. The model still reads every masked token, so almost all of the work remains.}
   }
@@ -392,6 +405,12 @@
 
     In October 2024 Hugging Face reported that its trainer did not. It averaged the loss inside each slice and then averaged those averages. Our run shows the effect. One slice has 2,048 targets with a low loss, and the other has 64 targets with a high loss. Averaging the two averages gives those 64 tokens half of the total weight, and the loss comes out as 3.925. Counting every token once gives 0.746.
 
+    \notecue{Work it out}{Multiply each mean loss by its target count to recover the loss for that micro-batch.
+    \[\begin{gathered}% calc: global-loss
+      \text{global loss} = \text{total loss} / \text{total targets}\\
+      (0.541 \times 2{,}048 + 7.309 \times 64) / (2{,}048 + 64) \approx 0.746
+    \end{gathered}\]}
+
     The repair is to add up the losses, add up the target counts, and divide once at the end.
   }
 \end{frame}
@@ -464,6 +483,13 @@
     Weight is one part of sharing a batch, and memory is the other. A batch is stored as a rectangle, so every row is as long as the longest example. On the left, eight examples are padded with blanks to that length, and less than a fifth of the space holds real tokens. One long trace has set the size of every row.
 
     Packing, on the right, places the seven short examples end to end in one buffer. The same tokens now need two rows instead of eight, and about three quarters of the space is used. In 2021 Krell and colleagues found that packing made training of the BERT language model about twice as fast.
+
+    \notecue{Work it out}{The seven shorter examples occupy 17,408 positions in one row without separators, and each row holds 32,768 tokens.
+    \[\begin{gathered}% calc: packing-occupancy
+      \text{stored tokens} = 32{,}768 + 17{,}408 = 50{,}176\\
+      \text{padded: } 50{,}176 / (8 \times 32{,}768) \approx 19.1\%\\
+      \text{packed: } 50{,}176 / (2 \times 32{,}768) \approx 76.6\%
+    \end{gathered}\]}
 
     \notecue{Watch for}{A fuller buffer does not promise an equal gain in speed. The gain depends on the attention code and the hardware, and it has to be measured.}
   }
@@ -624,7 +650,7 @@
 
     Schema augmentation breaks that habit by varying the names during training, so that reading the schema is the only reliable way to get them right. A new name must appear everywhere in the record, including the replies and error messages, or the example contradicts itself.
 
-    To see whether this worked, we test on renamed schemas. Schema-following accuracy counts the calls that fit the schema as delivered. Parametric recall error counts the calls that use a name remembered from training.
+    To see whether this worked, we test on renamed schemas. Schema-following accuracy is the fraction of scored calls that fit the delivered schema. Parametric recall error is the fraction that use a training argument name missing from the called tool's schema.
 
     \notecue{Watch for}{Before blaming the weights, confirm that an old name was not left in the serving prompt.}
   }
@@ -689,6 +715,13 @@
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     DPO gives each pair a score between zero and one, and such a number looks like a chance of success. We can work one out by hand. Since training began, the preferred path has become more likely, by 2 on the log scale, and the other has become less likely, by 1. Their gap, multiplied by $\beta = 0.2$, gives a margin of 0.6. The sigmoid function $\sigma$ turns that margin into 0.646. Does that mean the repair succeeds 64.6 percent of the time?
+
+    \notecue{Work it out}{With both paths and their log-probabilities fixed, doubling the preference scale doubles the margin.
+    \[\begin{gathered}% calc: pair-score
+      \sigma(\text{margin}) = 1 / (1 + \exp(-\text{margin}))\\
+      0.2 \times (2 - (-1)) = 0.6 \qquad 1 / (1 + \exp(-0.6)) \approx 0.646\\
+      0.4 \times (2 - (-1)) = 1.2 \qquad 1 / (1 + \exp(-1.2)) \approx 0.769
+    \end{gathered}\]}
 
     \notecue{Check}{The answer is B. The value of $\beta$ is a training setting that we chose. If we set it to 0.4, the same model and the same two paths give 0.769. The agent has not become better at repairs, so the score cannot be a success rate. It says how strongly the model has come to favor one path of this pair over the other. It can even rise only because the worse path became less likely. A success rate has to be measured by running the agent on tasks.}
   }
@@ -785,6 +818,13 @@
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     If we train only a tenth of a percent of the parameters, it seems that the memory should almost disappear. We can check by counting bytes. A trained parameter needs 16 bytes, for its weight, its gradient, a higher-precision copy, and two running averages kept by the optimizer. A frozen parameter needs only the 2 bytes of its weight. Training all 8 billion parameters takes 128 GB, before activations. What share of that does LoRA need?
+
+    \notecue{Work it out}{There are 8,388,608 adapter parameters. For each one, the weight and gradient take 2 bytes each. The higher-precision copy takes 4 bytes, and the two running averages take 4 bytes each.
+    \[\begin{gathered}% calc: lora-memory
+      \text{bytes per trained parameter} = 2 + 2 + 4 + 2 \times 4 = 16\\
+      \text{LoRA share} = (\text{frozen bytes} + \text{adapter bytes}) / \text{full training bytes}\\
+      (8{,}000{,}000{,}000 \times 2 + 8{,}388{,}608 \times 16) / (8{,}000{,}000{,}000 \times 16) \approx 12.6\%
+    \end{gathered}\]}
 
     \notecue{Check}{The answer is C, about 13 percent. Choice A assumes that memory follows the number of trained parameters. The adapters are indeed tiny, at 0.13 GB, but every example still passes through the frozen model. It must stay in memory, and it takes 16 GB. The reduction can never exceed 8 times, the ratio of 16 bytes to 2. A smaller rank would therefore save almost nothing, whereas storing the frozen weights in fewer bits would help. On GPT-3, the LoRA authors measured a drop from 1.2 TB to 350 GB.}
   }
@@ -900,9 +940,9 @@
   \mlsyscredit{\bookref{sec-vol3-fine-tuning-eval-scorecard} (hypothetical: illustrative); $C_{\text{eff}}$ derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Suppose we have run those closed-loop trials, 500 for each policy, and the candidate is accepted more often. The table also lists what the attempts cost and two schema scores. Schema-following accuracy (SFA) counts calls that fit the delivered schema. Parametric recall error (PRE) counts calls that use an old argument name from training. Look for one reason to ship this candidate and two to hold it.
+    Suppose we have run those closed-loop trials, 500 for each policy, and the candidate is accepted more often. The table also lists what the attempts cost and two schema scores. Schema-following accuracy (SFA) is the fraction of scored calls that fit the delivered schema. Parametric recall error (PRE) is the fraction that use a training argument name missing from the called tool's schema. Look for one reason to ship this candidate and two to hold it.
 
-    \notecue{Check}{The reason to ship is the rise in acceptance, although a gap of this size over 500 trials is borderline evidence. The first reason to hold is cost. Each attempt costs more, and dividing by the acceptance rate gives \$2.27 per accepted repair, up from \$2.00. The second reason is more serious. On renamed schemas the candidate's accuracy falls from 0.90 to 0.81, and it uses old names six times as often. It has probably memorized the interface. First check that the old name was not left in the serving prompt. If it was not, the remedy is to train on renamed schemas and then run both policies on the same tasks, so that they can be compared task by task.}
+    \notecue{Check}{The reason to ship is the rise in acceptance, although a gap of this size over 500 trials is borderline evidence. The first reason to hold is cost. Each attempt costs more, and dividing by the acceptance rate gives \$2.27 per accepted repair, up from \$2.00. The second reason is more serious. On renamed schemas the candidate scores 0.81 against the baseline's 0.90, and it uses old names six times as often. It has probably memorized the interface. First check that the old name was not left in the serving prompt. If it was not, the remedy is to train on renamed schemas and then run both policies on the same tasks, so that they can be compared task by task.}
   }
 \end{frame}
 
@@ -1024,6 +1064,7 @@
     \item Krell et al., ``Efficient Sequence Packing Without Cross-Contamination,'' 2021.
     \item Hugging Face, ``Fixing Gradient Accumulation,'' 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     The chapter covers each step in more detail, and Napkin Math 16.1, 16.2, and 16.5 work through dilution, normalization, and adapter memory by hand. The interactive figure shows which tokens a packed example can read under each mask.
@@ -1038,7 +1079,7 @@
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} REINFORCEMENT LEARNING FROM VERIFIABLE REWARDS}}\\[0.4cm]
   \begin{minipage}{0.85\textwidth}\centering
-    {\LARGE\bfseries What does an agent learn when the check becomes the reward?}
+    {\LARGE\bfseries What does an agent learn when the check becomes the reward?\par}
   \end{minipage}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%

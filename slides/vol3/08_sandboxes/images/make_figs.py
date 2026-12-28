@@ -106,7 +106,7 @@ def reach_steps():
         g.save(f'reach_step{step}')
 
 def admit_steps():
-    rows = [('authentic', 'protected against forgery and alteration'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
+    rows = [('authentic', 'unforgeable, unrevoked, holder-bound'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
     for step in range(1, 6):
         g = SVG(900, 340)
         for i, (cond, gloss) in enumerate(rows):
@@ -379,7 +379,7 @@ def pool_plots():
         ax.plot([restore], [tail(restore)], 'o', ms=12, color=C['data'], mec='white')
         ax.annotate('15 ms', (restore, tail(restore)), xytext=(32, 1.2e-05), color=C['data'], fontsize=17, fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['data'], lw=1.5))
         ax.axvline(22.70100888, color=C['neutral'], lw=1.5, ls=':')
-        ax.text(26, 0.03, '22.7 ms\n22 ms budget', color=C['neutral'], fontsize=16)
+        ax.text(26, 0.03, '22 ms budget', color=C['neutral'], fontsize=16)
         ax.set_yscale('log')
         ax.set_xlabel('Restore time (ms)')
         ax.set_ylabel(f'Miss chance, {reserve} standby')

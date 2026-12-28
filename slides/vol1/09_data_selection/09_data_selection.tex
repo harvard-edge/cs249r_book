@@ -98,6 +98,12 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The data wall may sound like a problem only for the largest companies, but it already appears in a run that fits on one machine. OpenAI trained GPT-2 in 2019 on WebText, a 40 GB collection of web pages that holds about 10 billion tokens. The largest version, GPT-2 XL, had an estimated training budget of about 167 billion tokens. Predict how many times it saw each token.
 
+    \notecue{Work it out}{For GPT-2 XL, use a training budget of $1.5 \times 10^{21}$ FLOPs and 1.5 billion parameters. Also use six FLOPs per parameter per token and four bytes per token.
+    \[\begin{gathered}% calc: webtext-passes
+      \text{tokens processed} = 1.5 \times 10^{21} / (6 \times 1.5 \times 10^{9}) \approx 1.67 \times 10^{11}\\
+      \text{passes} = 1.67 \times 10^{11} / (4 \times 10^{10}\ \text{B} / (4\ \text{B/token})) \approx 16.7
+    \end{gathered}\]}
+
     \notecue{Check}{The answer is C. Dividing 167 billion tokens processed by 10 billion available gives about 17 passes. Answer A would be right if text were plentiful, because a model could then read fresh text for the whole run. Here the text ran out first. The middle bar shows the Section 2 estimate of about 30 billion tokens, at 20 tokens per parameter. WebText holds a third of that. Lecture 8 estimated 35 days on one H100. If each of eight H100s sustains the same throughput as one, the run takes about 4.4 days, so compute is not what runs short.}
 
     \notecue{Watch for}{Seventeen passes do not teach 17 times as much. Each pass over familiar text teaches less than the one before.}
@@ -193,6 +199,13 @@
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Every training image costs the same arithmetic, whether the model learns from it or already knows it. The value of a set of images is therefore the learning it gives for each FLOP spent, which we call the information-compute ratio. The example compares one epoch on all of ImageNet with one on the hardest half, the images on which a model makes its largest errors. Section 3 explains how to find them. Half the images cost half the FLOPs. We assume that this half still delivers 4.5 of the 5 points of accuracy gain, because the images left out were mostly ones the model found easy. The cost falls by half while the gain falls by only a tenth, so each FLOP teaches 1.8 times as much.
+
+    \notecue{Work it out}{Multiply by the fraction retained.
+    \[\begin{gathered}% calc: imagenet-work
+      \text{all: } 1{,}281{,}167 \times 24.6\ \text{GFLOPs} \approx 3.15 \times 10^{16}\ \text{FLOPs}\\
+      \text{half: } 1{,}281{,}167 \times 24.6\ \text{GFLOPs} \times 0.5 \approx 1.576 \times 10^{16}\ \text{FLOPs}\\
+      \text{ICR ratio} = (4.5 / (1.576 \times 10^{16})) / (5 / (3.15 \times 10^{16})) \approx 1.8
+    \end{gathered}\]}
 
     \notecue{Watch for}{The two accuracy gains are assumptions chosen to show the arithmetic. The ratio covers one epoch, so it does not show that both runs end at the same accuracy, and it leaves out the cost of finding the hard half.}
   }
@@ -294,6 +307,12 @@
     \mlsysnotemeta{2 min}{Optional}%
     How large is the selection term in practice? Here ResNet-50 trains for 100 epochs on a tenth of ImageNet, and the lower three bars differ only in how the images are scored. Scoring all the images once takes one forward pass, a third of a full epoch's arithmetic. It takes about 42 seconds if the host can supply images as fast as the accelerator scores them. Training on a tenth of the images takes a tenth of the full run of 211 minutes, so even with scoring we save nearly 90 percent. A smaller scorer, ResNet-18, can save only part of those 42 seconds, so the second and third bars look the same. The last bar scores the whole dataset again before every epoch. The small cost is now paid 100 times. It grows to 70 minutes, more than three times the subset training time. The saving drops to 57 percent. How often we score matters more than which model does it.
 
+    \notecue{Work it out}{Assume equal sustained FLOP rates for scoring and training.
+    \[\begin{gathered}% calc: scoring-frequency
+      \text{score once: } 1 - 0.10 - 1 / (100 \times 3) \approx 89.7\%\\
+      \text{each epoch: } 1 - 0.10 - 100 / (100 \times 3) \approx 56.7\%
+    \end{gathered}\]}
+
     \notecue{Watch for}{The example assumes that a tenth of ImageNet reaches full accuracy. The ImageNet study lost a little accuracy with only a 20 percent cut, so a team would have to test this.}
   }
 \end{frame}
@@ -349,6 +368,12 @@
     \mlsysnotemeta{1.5 min}{Core}%
     Web text repeats itself more than one might expect. One 61-word passage appears 61,036 times in C4, a cleaned corpus of web pages. Exact copies are easy to find, but many copies differ by a few words, and comparing every pair of 8 million pages would take trillions of comparisons. MinHash, introduced by Andrei Broder in 1997 to estimate how alike two documents are, and used by the AltaVista search engine, avoids this. It first cuts each page into overlapping runs of three words, called shingles, so that similar pages share most of their shingles. It then applies 128 hash functions to the shingles and keeps the smallest value from each. Identical shingles get identical numbers. The more shingles two pages share, the more often the same shingle gives the smallest value on both pages, so these short signatures reveal how similar the pages are. Finally, each signature is cut into bands, and pages that agree on a whole band fall into the same bucket. Only pages that share a bucket are compared.
 
+    \notecue{Work it out}{Count each pair once.
+    \[\begin{gathered}% calc: page-pairs
+      \text{pairs} = \text{pages} \times \text{other pages per page} / 2\\
+      8{,}000{,}000 \times 7{,}999{,}999 / 2 = 31{,}999{,}996{,}000{,}000
+    \end{gathered}\]}
+
     \notecue{Watch for}{Hashing runs on host CPUs. Finish it before the training job starts, so that no GPU waits.}
   }
 \end{frame}
@@ -382,6 +407,12 @@
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     A public dataset shows how this looks in practice. FineWeb is a collection of about 18.5 trillion tokens of web text released by Hugging Face, and its data card lists each processing step. The pipeline filters web addresses, extracts the text, keeps the wanted language, and drops low-quality pages. MinHash comes fifth, and the last step masks personal information. The code on the right sets how strict MinHash is. Each page gets 14 bands of 8 hashes, and two pages are flagged when all 8 hashes in any one band agree. Similarity is the fraction of distinct shingles across both pages that they share. With independent hash functions, the chance that all eight agree in one band is the similarity raised to the eighth power. Each band gives the pair another chance to match. At 50 percent similarity, the chance of a flag is only about 5 percent. It passes 50 percent just above 68 percent similarity and reaches about 92 percent at 80 percent similarity.
+
+    \notecue{Work it out}{Let $s$ denote similarity.
+    \[\begin{gathered}% calc: fineweb-flag
+      P(\text{flag}) = 1 - (1 - 0.6847^{8})^{14} \approx 0.50\\
+      s = (1 - (1 - 0.50)^{1/14})^{1/8} \approx 0.6847
+    \end{gathered}\]}
 
     \notecue{Watch for}{Read a corpus's data card before training on it. It tells you which filtering has already been done.}
   }
@@ -648,6 +679,12 @@
     \mlsysnotemeta{3.5 min}{Core}%
     Suppose we keep half of ImageNet for ResNet-50. The diagram follows the images from storage, through the host CPUs and the PCIe link, to the H100. The accelerator's share is simple. Half the images take half the arithmetic, so an epoch falls from 126 seconds to 63. Over 90 epochs that saves 1.6 hours, far more than the one 42-second scoring pass cost.
 
+    \notecue{Work it out}{Assume constant power.
+    \[\begin{gathered}% calc: pruning-energy
+      \text{compute-bound saving} = (90 \times (126.3031 - 63.1516) - 42.1010)\ \text{s} \approx 5{,}642\ \text{s} \approx 1.57\ \text{h}\\
+      \text{energy saved} = 700\ \text{W} \times 5{,}642\ \text{s} \approx 3.949\ \text{MJ}
+    \end{gathered}\]}
+
     Storage behaves differently. If the loader reads the whole archive and discards half the images afterward, it still reads all 148 GB. The read halves only if the chosen images are written out as a new, smaller set of files. The PCIe link is fast enough, but the host is the slow one we met in Lecture 8. It must decode every JPEG, and it supplies 5,250 images per second when the H100 could use 10,100. As Lecture 4b showed, the slowest stage sets the pace, so a full epoch takes 244 seconds instead of 126.
 
     \notecue{Watch for}{Pruning shortens a run that waits on the host only if the unwanted images are dropped before they are decoded.}
@@ -685,6 +722,12 @@
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Our H100 sits idle about half the time because the host cannot decode images fast enough. If the host cannot be made faster, we can use each image more than once after it has been prepared. This is called data echoing. The host prepares 5,250 images per second, and the H100 can train on 10,100. Predict the throughput when each prepared image is used twice. Then predict what echoing would do if the host were already twice as fast as the H100.
+
+    \notecue{Work it out}{Count repeats as presentations.
+    \[\begin{gathered}% calc: echo-time
+      \text{without echoing: } 90 \times 1{,}281{,}167 / (5{,}250\ \text{images/s}) \approx 6.10\ \text{h}\\
+      \text{with echoing: } 90 \times 1{,}281{,}167 / (\min(2 \times 5{,}250, 10{,}100)\ \text{images/s}) \approx 3.17\ \text{h}
+    \end{gathered}\]}
 
     \notecue{Check}{Throughput reaches 10,100 images per second, the H100's full rate. The H100 is 1.92 times faster than the host, so using each image twice more than covers the difference. It cannot go higher, because the H100 is now the limit. Half of the images it trains on, 5,050 per second, are fresh. Counting each repeat toward the epoch, we can finish ninety epochs in 3.2 hours instead of 6.1. With a fast host, the H100 never waits, and echoing gains nothing.}
 
@@ -728,6 +771,13 @@
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Before deciding what to optimize, a team should know where its money goes. This scenario describes a team training an image classifier. It licenses about 1.28 million images, pays people 5 cents to label each one, stores the data for a year, and trains 30 times on one H100. Choose the share of the bill that goes to compute.
+
+    \notecue{Work it out}{Use the compute time for all 30 runs and charge the data costs once.
+    \[\begin{gathered}% calc: compute-share
+      \text{compute share} = \text{compute bill} / \text{total bill}\\
+      105.2526\ \text{h} \times \$4/\text{h} \approx \$421.01\\
+      \$421.01 / (\$50{,}000 + \$64{,}058.35 + \$35.496 + \$421.01) \approx 0.368\%
+    \end{gathered}\]}
 
     \notecue{Check}{The answer is D. The images cost \$50,000 and the labels about \$64,000, while all 30 training runs together cost \$421, or 0.4 percent. The bars understate the difference, because the axis is logarithmic. Answers A and B come from thinking of large language models, where text is collected at little cost per page and training runs for weeks. Here people do the expensive work, so a method that saves labels is worth far more than one that saves GPU hours.}
 
@@ -843,6 +893,7 @@
     \item Shumailov et al., ``AI Models Collapse When Trained on Recursively Generated Data,'' \emph{Nature}, 2024.
     \item Settles, ``Active Learning Literature Survey,'' UW--Madison CS TR 1648, 2009.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The chapter develops these ideas in more depth, and the best way to check your understanding is to redo four of its calculations and answer the checkpoint questions in Sections 9.3, 9.8, and 9.9. The interactive figure lets you follow the ResNet-50 data path yourself. Each paper goes with one idea. Sorscher et al. study how far pruning can go, and Lee et al. count duplicates and their overlap with test sets. Coleman et al. test small proxy models, Shumailov et al. show model collapse, and Settles surveys active learning.
@@ -858,7 +909,7 @@
     \end{column}
     \begin{column}{0.66\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} MODEL COMPRESSION, PART 1}}\\[0.5cm]
-      {\LARGE\bfseries How do we shrink a model\\[0.1cm]to fit the device?}\\[0.4cm]
+      {\LARGE\bfseries How do we shrink a model\\[0.1cm]to fit the device?\par}\vspace{0.4cm}
       {\normalsize\textcolor{midgray}{Data selection reduces training work, yet the trained model keeps the same parameter count and inference cost.}}
     \end{column}
   \end{columns}

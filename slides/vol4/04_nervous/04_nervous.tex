@@ -186,6 +186,13 @@
 
   The physical machine sets the bottom two. Current in a motor winding takes a few milliseconds to respond, so the current loop samples it every 50 $\mu$s to stay well ahead of it. The permission tick is the check that admits or refuses each command. It runs every millisecond because the base moves only 1.5 mm in that time, a distance the stopping budget can absorb. The drive in the photograph runs the fastest loop beside its motor. No tier ever waits for a slower one.
 
+  \notecue{Work it out}{Use a first-order winding model. Nominal line-to-line inductance is 1.885 millihenries and resistance is 0.7 ohms. One cycle spans about 6.283 radians.
+  \[\begin{gathered}% calc: winding
+    \text{time constant in ms} = L / R = 1.885 / 0.7 \approx 2.693\\
+    \text{pole frequency} = 1 / (2\pi \times \text{time constant})\\
+    1 / (6.283 \times 2.693\ \text{ms}) \approx 59.1\ \text{Hz}
+  \end{gathered}\]}
+
   \notecue{Watch for}{Running the chunk policy a thousand times per second would not help. The cameras supply no new images that quickly, so the extra passes would work from old information.}
 }
 \end{frame}
@@ -199,6 +206,12 @@
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   The permission tick already runs every millisecond, so one might ask it to control the joints as well. The obstacle is delay. A control loop measures an error and pushes against it. If the push arrives late, the joint has already moved, and a push that is late enough adds to the swing it was meant to cancel. Phase margin measures how much lateness a loop can absorb. This design lets delay use 5 degrees of it. Each command must also cross the fieldbus, the network that links the controller to the drives, and that takes 1 ms. Predict whether a 20 Hz joint loop fits, and whether a faster tick would help.
+
+  \notecue{Work it out}{Each cycle spans 360 degrees. The hold adds half the 1 ms tick, and the check finishes within that tick in at most 0.25 ms. Keep computation and bus time fixed as the hold approaches zero.
+  \[\begin{gathered}% calc: phase-lag
+    \text{lag} = 360\ \text{degrees} \times 20\ \text{Hz} \times (1 / 2 + 0.25 + 1)\ \text{ms} = 12.6\ \text{degrees}\\
+    \text{without hold: } 360\ \text{degrees} \times 20\ \text{Hz} \times (0.25 + 1)\ \text{ms} = 9.0\ \text{degrees} > 5\ \text{degrees}
+  \end{gathered}\]}
 
   \notecue{Check}{The loop does not fit at any tick rate. A faster tick can shorten only the delay from holding each command. The bus still takes 1 ms, and its 7.2 degrees alone exceed the allowance. The remedy is to move the loop. The drives close the fast loops beside the motor, where no bus stands in the way, and the tick supervises them.}
 }
@@ -321,7 +334,7 @@
 \begin{frame}{The seqlock reader makes one bounded attempt per tick}
   \centering
   \mlsyssteps[width=14.6cm]{seqlock_step}{3}\\[0.05cm]
-  {\small Odd counter: a write is open. Changed counter: the copy may be torn. Either way, keep the active chunk.}
+  {\footnotesize Odd counter: a write is open. Changed counter: the copy may be torn. Either way, keep the active chunk.}
   \mlsyscredit{\bookref{sec-nervous-mailbox-exchanges} (figure 4 panel b, redrawn); Lamport 1977; Kopetz and Reisinger 1993.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
@@ -454,6 +467,12 @@
   To judge the 60 ms, we return to the stopping budget from Lecture 1. The robot has 1,100 mm of clear space. Braking takes 562.5 mm, and the allowances for position error and safe clearance take 150 mm. Whatever remains may be used up before braking starts. At 1.5 m/s that is 258.3 ms, which we call the pre-brake ceiling.
 
   The green piece is what a stalled model costs. The lease, the tick that sees it expire, and the bus that carries the stop take 62 ms together, or 93 mm. Adding braking, the allowances, and the 30 mm covered while the brakes engage gives 835.5 mm. The bar shows a larger total, 912.9 mm, because it also counts the distance the robot covered while the camera image was being captured and processed.
+
+  \notecue{Work it out}{On a dry floor, the loaded base holds speed for 20 ms after the stop order arrives. It then slows at a constant 2 meters per second squared.
+  \[\begin{gathered}% calc: lease-stop
+    \text{braking distance} = (1.5\ \text{m/s})^2 / (2 \times 2\ \text{m/s} / \text{s}) = 562.5\ \text{mm}\\
+    \text{from admission: } (562.5 + 150)\ \text{mm} + 1.5\ \text{m/s} \times (62 + 20)\ \text{ms} = 835.5\ \text{mm}
+  \end{gathered}\]}
 
   \notecue{Watch for}{The space left over is not spare. The time from handing an image to the model until its plan is admitted must still come out of it (Lecture 13). So must the extra distance used because braking force builds up gradually (Lecture 11).}
 }
@@ -676,6 +695,12 @@
 
   CAN FD, a form of the Controller Area Network with a faster data rate, sends each of those messages in a frame of its own. That makes eighteen frames, and together they can take 990 $\mu$s of the 1,000 $\mu$s in the cycle. The time left is shorter than the upper bound for one more frame, so a single repeated message can overrun it. The faster rate helps less than one might expect, because part of every frame is still sent at the slower rate. EtherCAT, a fieldbus built on Ethernet, passes one frame through all the drives. Each drive takes its command and adds its reading as the frame goes by, so nine motors need only 22 $\mu$s.
 
+  \notecue{Work it out}{Each axis needs two frames. Each carries eight payload bytes and allows 21 stuffing bits. CAN FD sends 32 nominal bits at 1 Mbit/s and 115 data bits at 5 Mbit/s.
+  \[\begin{gathered}% calc: can-fd
+    \text{frame time} = 32\ \text{bits} / (1\ \text{bit/µs}) + 115\ \text{bits} / (5\ \text{bits/µs}) = 55\ \text{µs}\\
+    \text{cycle occupancy} = 9 \times 2 \times 55\ \text{µs} = 990\ \text{µs}
+  \end{gathered}\]}
+
   \notecue{Watch for}{Fitting inside the cycle is necessary, but it is not yet a guarantee. Retries, frames already on the wire, and delays inside the drives still have to be added.}
 }
 \end{frame}
@@ -784,6 +809,7 @@
     \item Jones, ``What really happened on Mars Rover Pathfinder,'' 1997, and Reeves's reply.
     \item Buttazzo, \emph{Hard Real-Time Computing Systems}, 2011: response-time analysis.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
   Work the three Napkin Math problems in Chapter 4 and answer the checkpoints. Then explore the same timing in the interactive figure on mlsysbook.ai. Readers who are new to real-time scheduling should add the systems appendix.
@@ -802,7 +828,7 @@
     \end{column}
     \begin{column}{0.50\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} PHYSICAL DATA}}\\[0.5cm]
-      {\Large\bfseries Why can a large archive of successful demonstrations leave a robot unable to recover from its first mistake?}
+      {\Large\bfseries Why can a large archive of successful demonstrations leave a robot unable to recover from its first mistake?\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Wu et al., GELLO, IROS 2024, arXiv:2309.13037, Figure 1, panel A.}

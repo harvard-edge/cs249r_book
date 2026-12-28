@@ -175,6 +175,14 @@
 
     INT8 helps only if the phone's neural processor can run it. The gain must also survive image preprocessing, or users will never notice it. Each box therefore narrows the choices in the next.
 
+    \notecue{Work it out}{The layer has 256 input channels and 256 output channels.
+    At each output position, a $3 \times 3$ depthwise filter works on each channel separately.
+    The $1 \times 1$ pointwise projection mixes the channels with $256 \times 256 = 65{,}536$ weights.
+    \[\begin{gathered}% calc: depthwise-work
+      \text{work reduction} = \text{standard work} / (\text{depthwise work} + \text{pointwise work})\\
+      (3 \times 3 \times 256 \times 256) / (3 \times 3 \times 256 + 65{,}536) \approx 8.69
+    \end{gathered}\]}
+
     \notecue{Check}{Which box did the team with the failing phones leave out? It was the last one, Operations. Compression did meet its own target, but nobody was tracking accuracy by device.}
   }
 \end{frame}
@@ -214,6 +222,12 @@
     The table gave each model a single home, but a model can move. This is the roofline for one H100. On the slope, the chip waits for memory. On the flat part, it is limited by arithmetic. The corner where they meet is the ridge. Dividing peak rate by bandwidth gives the operations per byte needed to keep the chip busy.
 
     GPT-2 XL appears twice. At batch size one, decoding takes one multiply and one add per two-byte FP16 weight. That gives about one operation per byte, far down the slope. When it reads a batch of prompts, each weight is used for many tokens, and its QKV projection moves to the flat roof. The red point shows another way to move. INT8 doubles the peak rate but not the bandwidth, so the ridge shifts to the right. This ResNet-50 layer keeps its activations in 16 bits, so only the weight traffic halves. Its operations per byte therefore rise less than the ridge does. It was limited by compute, and now it waits for memory.
+
+    \notecue{Work it out}{Divide the layer's operations by its input, output, and weight bytes. Input and output are equal in size. Compare with the ridge in operations per byte.
+    \[\begin{gathered}% calc: ridge-crossing
+      \text{FP16: } 7{,}398{,}752{,}256 / (2 \times 6{,}422{,}528 + 294{,}912) \approx 563 > 295\\
+      \text{INT8: } 7{,}398{,}752{,}256 / (2 \times 6{,}422{,}528 + 147{,}456) \approx 569 < 591
+    \end{gathered}\]}
 
     \notecue{Watch for}{``GPT-2 is bandwidth-bound'' is an incomplete statement. The limit depends on the batch size, the phase, the precision, and the chip.}
   }
@@ -296,6 +310,12 @@
     \mlsysnotemeta{2 min}{Core}%
     Part I of the book was about data. On the left, Google Flu Trends estimated flu from what people searched for, and the gray line is what doctors reported. In early 2013 the estimate was far too high, although nobody had changed the code. On the right, a robot arm has 10 ms to stop. A signal needs 15 ms just to reach a distant cloud and return. Which principle does each one show?
 
+    \notecue{Work it out}{The signal must travel the same distance twice before the arm can act on the reply.
+    \[\begin{gathered}% calc: fiber-delay
+      \text{round-trip time} = 2 \times \text{one-way distance} / \text{signal speed in fiber}\\
+      2 \times 1{,}500\ \text{km} / (200{,}000\ \text{km/s}) = 15\ \text{ms} > 10\ \text{ms}
+    \end{gathered}\]}
+
     \notecue{Check}{The flu chart shows data as code. A model learns its behavior from data, so when the world behind the data changes, the behavior goes wrong while the code stays the same. Data therefore deserves the same review and testing as code. The robot arm shows data gravity. When moving the data takes too long or costs too much, the computation has to move to the data. A faster server would not help here, because the time is lost on the way. Both principles are heuristics, which means they guide a decision that you then confirm with numbers.}
   }
 \end{frame}
@@ -320,6 +340,13 @@
     \mlsysnotemeta{2 min}{Core}%
     Once the data and the location are settled, the model has to run, and Part II asked what that costs. The bars show where the time goes in one step on an H100. ResNet-50 spends the largest share on arithmetic. GPT-2 XL spends most of its step reading memory, and its arithmetic is almost too small to see. On the right, training keeps 16 bytes for each of the 540 billion parameters in Google's PaLM language model. That comes to 8.6 TB, enough to fill about 100 H100s before training begins. Name the principle on each side.
 
+    \notecue{Work it out}{Assume the mixed-precision Adam state divides evenly across devices.
+    Each H100 holds 80 GiB, and one GiB equals $2^{30}$ bytes.
+    \[\begin{gathered}% calc: palm-memory
+      \text{H100 memories} = \text{parameters} \times \text{bytes per parameter} / \text{device capacity}\\
+      (540 \times 10^{9} \times 16\ \text{B}) / (80\ \text{GiB}) \approx 100.6
+    \end{gathered}\]}
+
     \notecue{Check}{The bars are the iron law. It splits time into data movement, compute, and overhead, so an improvement helps only the piece it shortens. PaLM points to the silicon contract, which says that each architecture fills up one resource first, here memory. The silicon contract predicts which limit you will meet, and measurement shows whether you were right.}
 
     \notecue{Watch for}{Hardware can move data and compute at the same time. The measured time then falls below the sum of the bars, though never below the longest one.}
@@ -332,7 +359,7 @@
     \begin{column}{0.48\textwidth}
       \bigtile{14 GB > 8 GB}{a 7B model in FP16, and a phone}{Lecture 10}\\[0.08cm]
       \centering\uncover<2->{\plabel{5 Pareto frontier}}\\[0.4cm]
-      \bigtile{173$\times$}{one DRAM read, in FP32 multiplies}{Lecture 11; 173 to 582$\times$ in \booksec{sec-thirteen-quantitative-invariants-0dd2}}\\[0.08cm]
+      \bigtile{173$\times$}{one DRAM read, in FP32 multiplies}{Lecture 11; 582$\times$ for FP16 in \booksec{sec-thirteen-quantitative-invariants-0dd2}}\\[0.08cm]
       \centering\uncover<2->{\plabel{7 Energy movement}}
     \end{column}
     \begin{column}{0.48\textwidth}
@@ -349,7 +376,7 @@
     \mlsysnotemeta{2 min}{Core}%
     If one resource is the limit, the natural response is to optimize it, and Part III asked how much that can buy. You have met the first three numbers before, and the fourth is left open for now. Match each one to its principle.
 
-    \notecue{Check}{A 7B model does not fit on the phone, so it has to be compressed, and at some point smaller means less accurate. That edge is the Pareto frontier. Next, decode does 1 operation per byte on a chip that needs 295 to stay busy. That is arithmetic intensity, and it limits speed. One read from memory costs as much energy as 173 multiplications, which is energy movement. The last one, a faster kernel inside a slow request, is Amdahl's law. It is easy to mix up the second and third, because both are about moving bytes. Arithmetic intensity tells you about time, and energy movement tells you about energy use.}
+    \notecue{Check}{A 7B model does not fit on the phone, so it has to be compressed, and at some point smaller means less accurate. That edge is the Pareto frontier. Next, decode does 1 operation per byte on a chip that needs 295 to stay busy. That is arithmetic intensity, and it limits speed. A 32-bit DRAM read costs as much energy as 173 FP32 multiplies, which is energy movement. The last one, a faster kernel inside a slow request, is Amdahl's law. It is easy to mix up the second and third, because both are about moving bytes. Arithmetic intensity tells you about time, and energy movement tells you about energy use.}
 
     \notecue{Watch for}{The Pareto frontier is a limit only for the methods you have today. A better compression method can move it.}
 
@@ -758,6 +785,7 @@
     \item Llama Team, ``The Llama 3 Herd of Models,'' 2024, \S3.3 (infrastructure and reliability).
     \item Barroso, H\"olzle, and Ranganathan, \emph{The Datacenter as a Computer}, 3rd ed., 2018.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     If one of those questions stays with you, these readings are a good place to begin. Start with Checkpoint 16.1, ``Systems thinking,'' and then take Checkpoint 16.2, the INT8 questions, and apply it to a system you know. Dean and Barroso explain the slow tail we saw at Google. Lampson writes about interfaces, and his advice to specify what each part expects from the next still applies to today's assistants. Hennessy and Patterson explain why chips are now designed for particular kinds of work. The Llama report and the book by Barroso, H\"olzle, and Ranganathan show what it takes to run thousands of machines as one.

@@ -1484,6 +1484,8 @@ SWITCH_OPTICS_REFERENCE = _conv(
     "prov:switch-optics-reference",
     "Datacenter switch-ASIC capacity (51.2T/102.4T) and 400G optics power (pluggable/CPO) reference figures",
     notes=(
+        "The 10 W per 400G pluggable module (about 25 pJ/bit) is an MLSysIM sizing assumption with no published source; "
+        "a link has two modules. "
         "The 10 W per 400G co-packaged optics port is an MLSysIM sizing assumption with no published source. "
         "CPO Assembly Guidance Document v1.0, Section 3, Table 2, p. 8, budgets 8 W per 400G "
         "for the optical module in a 51T assembly (Poptic). The switch IC has a separate budget. "
@@ -2324,8 +2326,8 @@ FABRIC_OVERSUBSCRIPTION_PROFILES = _est(
 # --- Economics ---
 NETWORK_CABLING_PRICES_2024 = _est(
     "prov:network-cabling-prices-2024",
-    "Illustrative 400G-class link-media prices (DAC, AOC, optical link)",
-    notes="Documented teaching assumption: ~$50 per DAC, ~$500 per AOC or per optical link; order-of-magnitude list prices, not a vendor quote.",
+    "Illustrative 400G-class link-media prices (DAC, AOC, optical module)",
+    notes="Documented teaching assumption: ~$50 per DAC, ~$500 per AOC or per pluggable optical module (two modules per optical link); order-of-magnitude list prices, not a vendor quote.",
     verified=_V,
 )
 ML_ENGINEER_LOADED_RATE = _est(

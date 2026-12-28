@@ -480,7 +480,7 @@ def walking():
     ax.axhline(V['v_human'], color=P['red'], ls='--', lw=2)
     ax.text(-0.45, 2.78, 'dashed: ISO 13855 design value, 1.6 m/s', ha='left', va='center', fontsize=14, color=P['red_d'], fontweight='bold')
     ax.text(-0.2, rows[0][1] / 2, 'usual', rotation=90, ha='center', va='center', fontsize=13, color='white', fontweight='bold')
-    ax.text(0.2, rows[0][2] / 2, 'fastest', rotation=90, ha='center', va='center', fontsize=13, color='white', fontweight='bold')
+    ax.text(0.2, rows[0][2] * 0.8, 'fastest', rotation=90, ha='center', va='center', fontsize=13, color='white', fontweight='bold')
     ax.set_xticks(x)
     ax.set_xticklabels([g.replace(' ', '\n') for g, _, _ in rows], fontsize=15)
     ax.set_ylabel('walking speed (m/s)', fontsize=15)

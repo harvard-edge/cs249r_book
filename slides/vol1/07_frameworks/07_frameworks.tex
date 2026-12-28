@@ -527,7 +527,7 @@
   }
 \end{frame}
 
-\begin{frame}{A small operation spends 94 percent of its time in dispatch}
+\begin{frame}{A small operation spends 94 percent of its time on the host}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{dispatch_share_step}{2}\\[0.2cm]
   {\normalsize Every operation pays the same 15\,\textmu s; only the kernel time changes.}
@@ -735,6 +735,13 @@
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     How much memory do those saved values take in a real network? We use ResNet-50, the image classifier. Its 25,557,032 parameters take 4 bytes each at single precision, so the weights fill about 102 MB. We train it on batches of 64 images with Adam, an optimizer that keeps two extra numbers for every weight. Predict whether training needs about 2, 10, or 60 times the memory of the weights.
+
+    \notecue{Work it out}{Count all four components together while the saved activations are still in memory.
+    \[\begin{gathered}% calc: training-copies
+      \text{copies} = (\text{weights} + \text{gradients} + \text{Adam moments} + \text{activations}) / \text{weights}\\
+      \text{weights} = 25{,}557{,}032 \times 4\ \text{B} = 0.102228128\ \text{GB}\\
+      4 + 5\ \text{GB} / 0.102228128\ \text{GB} \approx 52.9 \qquad 4 + 6\ \text{GB} / 0.102228128\ \text{GB} \approx 62.7
+    \end{gathered}\]}
 
     \notecue{Check}{It needs about 60 times. Counting only what belongs to the weights gives a small answer. The gradients add one more copy, and Adam adds two. That makes four times the weights. Everything else is saved activations, 5 to 6 GB of them in this scenario. They also grow with the batch, so a batch of 1,024 would need 80 to 96 GB of activations, which can exceed an 80 GB H100.}
 
@@ -1078,6 +1085,12 @@
 
     Finally, Adam updates the weights. It reads four numbers per weight (the weight, its gradient, and Adam's two averages) and writes three back (the weight and both averages). At 28 bytes per parameter, even this small model moves 2.85 MB.
 
+    \notecue{Work it out}{Include both bias vectors.
+    \[\begin{gathered}% calc: adam-traffic
+      \text{parameters} = (784 + 1) \times 128 + (128 + 1) \times 10 = 101{,}770\\
+      \text{Adam traffic} = 101{,}770 \times (4 + 3) \times 4\ \text{B} = 2{,}849{,}560\ \text{B} \approx 2.85\ \text{MB}
+    \end{gathered}\]}
+
     \notecue{Check}{Which single line of the forward and backward passes launches the most kernels? It is \texttt{loss.backward()}, because that one call runs a backward kernel for each step on the tape.}
   }
 \end{frame}
@@ -1091,6 +1104,13 @@
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     How long does that step take? The top two bars show the least time an H100 would need for the main forward and backward operations, and both are well under a microsecond. Both estimates exclude bias additions and Adam. The red bar is the host's share. It covers four forward operations and one call to \texttt{backward()}, at 10 \textmu s each, and the nine kernels they launch, at 5 \textmu s each. The total of 95 \textmu s is more than a hundred times the device work.
+
+    \notecue{Work it out}{For the nine kernels, add the times for 13.100608 MFLOP of work and 1.191936 MB of traffic, assuming no overlap.
+    \[\begin{gathered}% calc: host-ratio
+      \text{arithmetic} = 13.100608\ \text{MFLOP} / (67\ \text{TFLOP/s}) \approx 0.1955\ \text{µs}\\
+      \text{traffic} = 1.191936\ \text{MB} / (3.35\ \text{TB/s}) \approx 0.3558\ \text{µs}\\
+      \text{host / device} \approx 95\ \text{µs} / ((0.1955 + 0.3558)\ \text{µs}) \approx 172
+    \end{gathered}\]}
 
     If the host sets the pace, a larger batch should cost almost nothing. We tried it on a laptop GPU. A batch of 1,024 took no longer than a batch of 32, although it held 32 times as many images.
 
@@ -1212,6 +1232,7 @@
     \item Baydin et al., ``Automatic Differentiation in Machine Learning: a Survey,'' JMLR 2018.
     \item NASA, \emph{Mars Climate Orbiter Mishap Investigation Board Phase I Report}, 1999; He, ``Making Deep Learning Go Brrrr,'' horace.io, 2022.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     The chapter covers everything we did today in more depth, and the two Napkin Math boxes are good practice for the overhead estimates. If one idea is still unclear, try its interactive figure first. There is one for dispatch overhead, one for the memory pool, and one for strides. To see how the pieces are made, build them in TinyTorch, where three modules cover tensors, the data loader, and the tape.

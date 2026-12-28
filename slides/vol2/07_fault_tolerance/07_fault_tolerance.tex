@@ -220,7 +220,13 @@
   \mlsyscredit{\bookref{sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255} (the MTBF cascade). Full-system basis: GPU, PCIe, one eighth of each node's NIC and cables. Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The 5-hour figure treated the job as if it contained only GPUs. In a real server each GPU reaches the host over a PCIe link, and eight GPUs share a network card (NIC), its cables, and a set of power supplies. When a part without a backup fails, the job stops, so its failures must be counted too. The table gives each part's mean time to failure. Work out the mean time between failures for the full 10,000-GPU system.
+    The 5-hour figure treated the job as if it contained only GPUs. In this model each GPU reaches the host over a PCIe link, and eight GPUs share one network path through a network card (NIC) and its cables, as well as a set of power supplies. When a part without a backup fails, the job stops, so its failures must be counted too. The table gives each part's mean time to failure. Work out the mean time between failures for the full 10,000-GPU system.
+
+    \notecue{Work it out}{Count each shared path once, assuming independent failures.
+    \[\begin{gathered}% calc: fleet-mtbf
+      \text{Fleet rate} = [10{,}000 \times (1/50{,}000 + 1/200{,}000) + (10{,}000/8) \times 1/150{,}000]\ \text{per hour} \approx 0.2583\ \text{per hour}\\
+      \text{MTBF} = 1/(0.2583\ \text{per hour}) \approx 3.87\ \text{h}
+    \end{gathered}\]}
 
     \notecue{Check}{Times to failure cannot be added, but rates can, so first turn each time into failures per hour by taking its inverse. In units of $10^{-5}$ per hour, the GPU contributes 2.0 and the PCIe link 0.5. The NIC serves eight GPUs, so each GPU carries one-eighth of its rate, or 0.083. The power supplies add nothing, because a node has six and needs only four, and no single failure stops it. Across 10,000 GPUs the sum comes to 0.258 failures per hour, and its inverse is 3.87 hours. This is the full-system figure we will use from here on.}
   }
@@ -474,6 +480,12 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The best interval is the one that makes the sum of these two costs smallest. We have both numbers for our job on 10,000 GPUs. One save takes 24.5 seconds, and the full system fails every 3.87 hours, which is 13,932 seconds. Find the interval that wastes the least time. Then find the waste if the team saves once an hour, a schedule that sounds reasonable.
 
+    \notecue{Work it out}{Both costs match at the optimum.
+    \[\begin{gathered}% calc: checkpoint-waste
+      W(\tau) \approx \delta/\tau + \tau/(2M) \qquad W(\tau^*) \approx 24.5/826 + 826/(2 \times 13{,}932) \approx 5.93\%\\
+      \text{Hourly: } 24.5/3{,}600 + 3{,}600/(2 \times 13{,}932) \approx 13.60\%
+    \end{gathered}\]}
+
     \notecue{Check}{Set the derivative of $W$ to zero and solve for $\tau$. The result, derived by Young in 1974 and refined by Daly in 2006, is that $\tau^*$ is the square root of $2\delta M$, a little under 14 minutes. At that interval the two costs are equal, and together they waste 5.9\% of the time. Saving once an hour makes writing almost free, at 0.7\%. Each failure, however, now destroys half an hour of work on average, and the total rises to 13.6\%. The curve is shallow near its lowest point, so missing the optimum by a few minutes costs little.}
   }
 \end{frame}
@@ -542,16 +554,23 @@
 \begin{frame}{One failure's recovery-time budget is 6.4 minutes, plus rework}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.0cm,keepaspectratio]{budget_step}{3}\\[0.25cm]
-  {\normalsize\uncover<4->{At 10,000 GPUs (full system), 6.2 failures a day cost 40 min, \textbf{2.8\%} of the day.}}
-  \mlsyscredit{Fault Tolerance, eq.\ 10, \booksec{sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255}, and Napkin Math 7.3 (175B, 2.45 TB at 100 GB/s; Explore: Checkpoint Recovery Timeline). Full-system cost derived: $6.2 \times 6.41$ min $= 40$ min.}
+  {\normalsize\uncover<4->{At 10,000 GPUs (full system), 6.2 failures per operating day cost 40 min, \textbf{2.8\%} of operating time.}}
+  \mlsyscredit{Fault Tolerance, eq.\ 10, \booksec{sec-fault-tolerance-reliability-reliability-worked-example-cluster-mtbf-calculation-9255}, and Napkin Math 7.3 (175B, 2.45 TB at 100 GB/s; Explore: Checkpoint Recovery Timeline). Full-system cost derived: $6.2 \times 6.41$ min $\approx 40$ min.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     The delay runs from the moment a GPU fails until the job is training again. Follow the line across the top. Progress rises, the fault strikes, and then nothing useful happens for 6.4 minutes.
 
     The bar below shows where those minutes go. The system waits 60 seconds to be sure that the worker is gone. Restarting takes 3 minutes, because the job must get a machine from the scheduler, launch its containers, and set up communication again. Reading the checkpoint takes 24.5 seconds, and warming up takes 2 minutes. The job then repeats its unsaved work, a loss we already counted when we chose the interval.
 
-    Reading the checkpoint is the smallest part of the delay. Most of it is restarting and warming up, so those are the first places to look for savings. On 10,000 GPUs the full system fails about 6.2 times a day, and these delays add up to 40 minutes of every day.
-  }
+    Reading the checkpoint is the smallest part of the delay. Most of it is restarting and warming up, so those are the first places to look for savings. On 10,000 GPUs the full system fails about 6.2 times per operating day, and these delays add up to 40 minutes per operating day.
+
+    \notecue{Work it out}{The failure clock runs only during operation. The mean time between failures is 13,932 seconds, and each recovery takes 384.5 seconds. A day is 1,440 minutes.
+    \[\begin{gathered}% calc: recovery-share
+      \text{Recovery}/\text{operation} = 384.5/13{,}932 \approx 2.76\% \qquad 1{,}440\ \text{min} \times 2.76\% \approx 40\ \text{min}\\
+      \text{Recovery}/\text{elapsed} = 384.5/(13{,}932 + 384.5) \approx 2.69\% \qquad 1{,}440\ \text{min} \times 2.69\% \approx 39\ \text{min}
+    \end{gathered}\]}
+
+    }
 \end{frame}
 
 \begin{frame}{The launcher restarts the whole group for one crash}
@@ -676,6 +695,12 @@
     In training, adding machines made failure more likely, because the job needed all of them. In serving, each copy of the model, called a replica, can answer a request alone, so the service is down only when every replica is down at once. The left chart shows how much this helps when each replica is available 99\% of the time. One replica is down for 3.65 days a year, two for under an hour, and three for about half a minute.
 
     What a user notices when a replica fails depends on what that replica was holding. An image classifier keeps nothing between requests, so another replica can take the image. A chat model keeps a KV cache, the attention keys and values of the conversation so far. For a long conversation with a 70B model, that is about 43 GB. Another replica must recompute it from the text of the conversation, unless a copy was kept.
+
+    \notecue{Work it out}{Each of 80 layers stores keys and values for 131,072 tokens at 2 bytes per element. Divide the hidden width of 8,192 by 64 attention heads. Each layer has 8 KV heads.
+    \[\begin{gathered}% calc: kv-cache
+      \text{Bytes} = \text{tokens} \times \text{layers} \times \text{KV heads} \times \text{head width} \times \text{tensors} \times \text{bytes per element}\\
+      131{,}072 \times 80 \times 8 \times (8{,}192/64) \times 2 \times 2\ \text{B} = 42{,}949{,}672{,}960\ \text{B} \approx 43\ \text{GB}
+    \end{gathered}\]}
 
     \notecue{Watch for}{The formula assumes that replicas fail independently. Three replicas behind one switch, or running the same bad release, fail together.}
   }
@@ -870,6 +895,7 @@
     \item Kokolis et al., ``Revisiting Reliability in Large-Scale ML Research Clusters,'' HPCA 2025.
     \item Hochschild et al., ``Cores That Don't Count,'' HotOS 2021; Zu et al., ``Resiliency at Scale: Google's TPUv4,'' NSDI 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     The most useful exercise is to redo Napkin Math 7.2 for 20,000 GPUs, which shows how the interval changes when the cluster doubles. Chapter 7 and its self-checks prepare you for it. The two interactive figures cover the recovery timeline and the epoch fence.
@@ -883,7 +909,7 @@
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FLEET ORCHESTRATION}}\\[0.5cm]
-  {\LARGE\bfseries Who gets which accelerators, when, and where?}\\[0.3cm]
+  {\LARGE\bfseries Who gets which accelerators, when, and where?\par}\vspace{0.3cm}
   \mlsysphoto[width=0.6\textwidth,height=4.0cm,keepaspectratio]{azure-datacenter-wenatchee-aerial.jpg}\\[0.2cm]
   {\normalsize\textcolor{midgray}{Most recoveries today assumed that a spare node was free to take a failed one's place.}}
   \mlsyscredit{Photo: Azure data centers, Wenatchee, Washington; Tedder, CC BY 4.0, Wikimedia Commons.}

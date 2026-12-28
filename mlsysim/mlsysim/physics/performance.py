@@ -508,6 +508,47 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     }
 
 
+def calc_critical_batch_tradeoff(batch_size: float, critical_batch_size: float) -> tuple[float, float]:
+    """Compare the steps and samples needed to reach a fixed training target.
+
+    Larger batches reduce the number of updates but increase the total number of
+    examples processed. At the critical batch both costs double their minima.
+
+    Parameters
+    ----------
+    batch_size, critical_batch_size : float
+        Positive batch sizes in the same units.
+
+    Returns
+    -------
+    tuple of float
+        Steps relative to minimum steps, then samples relative to minimum samples.
+
+    Notes
+    -----
+    Equation: S/S_min = 1 + B_crit/B and E/E_min = 1 + B/B_crit.
+
+    Assumptions: A fixed batch B and a critical batch B_crit fitted for the
+    same target performance.
+
+    Excludes: Changing batch schedules, hardware throughput and communication time.
+
+    References
+    ----------
+    McCandlish et al. (2018), An Empirical Model of Large-Batch Training,
+    https://arxiv.org/abs/1812.06162, Eqs. (2.11) and (2.12).
+    Substitute E = B S and B_crit = E_min/S_min into the trade-off curve.
+
+    Examples
+    --------
+    >>> calc_critical_batch_tradeoff(64, 128)
+    (3.0, 1.5)
+    """
+    validate_positive(batch_size, "batch_size")
+    validate_positive(critical_batch_size, "critical_batch_size")
+    return 1.0 + critical_batch_size / batch_size, 1.0 + batch_size / critical_batch_size
+
+
 def calc_pipeline_bubble(n_stages, n_microbatches, v_stages=1):
     """Estimate the fill-and-drain fraction of a balanced pipeline.
 

@@ -357,9 +357,10 @@ def rack_top():
     b.append(t(hull_x + hull_w / 2, hull_y + hull_h / 2 + 10, 'robot', 30, SLATE, weight='bold'))
     yy = hull_y + hull_h / 2
     b.append(f'<line x1="{front}" y1="{yy + 18}" x2="{rack_end}" y2="{yy + 18}" stroke="{NAVY}" stroke-width="4" marker-start="url(#arr)" marker-end="url(#arr)"/>')
-    b.append(t((front + rack_end) / 2, yy - 2, 'ahead: 1.10 m', 30, NAVY, weight='bold', halo=True))
+    b.append(t((front + rack_end) / 2 + 25, yy - 2, 'ahead: 1.10 m', 30, NAVY, weight='bold', halo=True))
     b.append(f'<line x1="{hull_x + 25}" y1="{hull_y}" x2="{hull_x + 25}" y2="{cy}" stroke="{RED}" stroke-width="5"/>')
-    b.append(t(hull_x + 36, cy + 31, 'abreast: 150 mm', 28, RED, 'start', 'bold', halo=True))
+    b.append(f'<rect x="{hull_x + 32}" y="{cy + 3}" width="226" height="32" fill="white"/>')
+    b.append(t(hull_x + 36, cy + 29, 'abreast: 150 mm', 28, RED, 'start', 'bold'))
     b.append(t(10, H - 14, "Dashed: a hidden walker's reach after 594 ms", 28, RED, 'start', 'bold'))
     svg('rack_top.svg', '\n'.join(b), w=W, h=H)
 

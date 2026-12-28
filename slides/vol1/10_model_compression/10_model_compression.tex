@@ -85,6 +85,12 @@
 
     Suppose for a moment that the weights did fit. The phone would still have to read them from memory to produce each token. Estimate how long that takes over a 51.2 GB/s bus.
 
+    \notecue{Work it out}{Assume continuous peak bandwidth and the reference DRAM energy cost.
+  \[\begin{gathered}% calc: phone-read-power
+    \text{read energy: } 14\ \text{GB} \times 160\ \text{pJ/B} = 2.24\ \text{J}\\
+    \text{power: } 2.24\ \text{J} / (14\ \text{GB} / 51.2\ \text{GB/s}) = 8.192\ \text{W}
+  \end{gathered}\]}
+
     \notecue{Check}{The answer is C. Generating one token uses every weight in the model, so all 14 GB must cross the bus, and 14 divided by 51.2 is about 0.27 seconds. A and B are the answers one gets by assuming that only part of the model is read. At the chapter's reference cost of 160 picojoules per byte, reading all the weights costs about 2 J per token. Spread over 0.27 seconds, that is about 8 W, more than a phone can sustain without overheating. The model therefore breaks three separate limits, on capacity, time, and energy.}
   }
 \end{frame}
@@ -332,6 +338,13 @@ tensor([[ 0.80,  0.00, -0.70],
 
     To save space, we have to store only the survivors. Compressed sparse row (CSR) is a standard format that keeps the nonzero values along with numbers that record where each one belongs. In this small matrix the position numbers are 64-bit integers, and they take more room than the zeros did. The result is 80 bytes, against 36 for the original.
 
+    \notecue{Work it out}{Exclude the mask and count one extra row pointer.
+  \[\begin{gathered}% calc: csr-storage
+    \text{CSR bytes} = \text{survivors} \times (\text{value bytes} + \text{index bytes}) + (\text{rows} + 1) \times \text{index bytes}\\
+    \text{CSR: } (4 \times (4 + 8) + (3 + 1) \times 8)\ \text{B} = 80\ \text{B}\\
+    \text{dense: } 3 \times 3 \times 4\ \text{B} = 36\ \text{B}
+  \end{gathered}\]}
+
     \notecue{Watch for}{Pruning in a framework marks weights as removed. Memory and time change only after the model is exported to a sparse format and run by a kernel that reads it.}
   }
 \end{frame}
@@ -385,6 +398,12 @@ tensor([[ 0.80,  0.00, -0.70],
     The cost of these indices can decide whether a product ships. Suppose the blur model must also run on a wearable with 2 MB of flash. After pruning, the surviving weights take exactly 2 MB, and each also carries a 16-bit index. Does the model still fit?
 
     Then consider two general formats with 32-bit indices. CSR stores one index with each value. Coordinate format, or COO, stores two, a row and a column. Work out what share of the weights must be zero before each format is smaller than the dense matrix.
+
+    \notecue{Work it out}{For a large matrix, ignore row pointers and equate the storage for survivors and their indices to the dense storage.
+  \[\begin{gathered}% calc: sparse-break-even
+    \text{zero fraction at equality} = 1 - \text{dense bytes per weight} / \text{bytes per survivor}\\
+    \text{CSR: } 1 - 4 / (4 + 4) = 50\% \qquad \text{COO: } 1 - 4 / (4 + 2 \times 4) \approx 66.7\%
+  \end{gathered}\]}
 
     \notecue{Check}{The model does not fit. Each weight takes 4 bytes and its index takes 2, so 2 MB grows to 3 MB. For the second question, compare the bytes per surviving weight with the 4 bytes of a dense one. CSR needs 8 bytes, so at least half of the weights must be zero before it breaks even. COO needs 12 bytes, so two thirds must be zero. Halving the weights does not halve the storage, because every survivor costs more.}
   }
@@ -461,6 +480,11 @@ tensor([[ 0.80,  0.00, -0.70],
     \mlsysnotemeta{2 min}{Core}%
     The phone in our example has no special sparse hardware, so we return to removing whole channels. Even here the hardware has a say. A matrix unit processes channels in fixed groups called tiles, and in this example a tile holds eight. If we cut a layer from 256 channels to 250, the last tile holds only two, but it takes as long as a full one. Almost nothing is gained. If we cut to 248, every tile is full and one whole step disappears.
 
+    \notecue{Work it out}{Round up.
+  \[\begin{gathered}% calc: channel-steps
+    \text{steps: } \lceil 256 / 8 \rceil = \lceil 250 / 8 \rceil = 32 \qquad \lceil 248 / 8 \rceil = 31
+  \end{gathered}\]}
+
     The chart on the right applies this idea to the blur model. MobileNetV2 comes in narrower versions, and the 0.75 version keeps three quarters of the channels. In an ordinary convolution the arithmetic would fall to about 56 percent, because the input and output channel counts each fall to three quarters and the two fractions multiply. Here it falls only to 70 percent, or 418 million operations against 600 million. The depthwise layers shrink only in proportion to the width, since each channel has its own filter, and the final convolution keeps its full width.
 
     \notecue{Watch for}{Eight is not a universal number. The best multiple depends on the kernel library and the number format.}
@@ -534,6 +558,12 @@ tensor([[ 0.80,  0.00, -0.70],
 
     A confident teacher makes these smaller probabilities hard to learn from. Dividing the teacher's raw scores by a higher temperature brings them closer together before softmax. The probabilities then spread out more evenly, as the green bars show. The student is then trained on both the label and the softened probabilities.
 
+    \notecue{Work it out}{At temperature 4, take the fourth root of each original probability. Divide each root by their sum, 1.9954.
+  \[\begin{gathered}% calc: teacher-softening
+    0.85^{1/4} + 0.10^{1/4} + 0.05^{1/4} \approx 1.9954\\
+    0.9602/1.9954 \approx 48\% \quad 0.5623/1.9954 \approx 28\% \quad 0.4729/1.9954 \approx 24\%
+  \end{gathered}\]}
+
     The right chart shows DistilBERT, a student of the language model BERT. It keeps half of the layers and most of the score. It runs 1.6 times faster rather than twice as fast, because the embeddings and the fixed cost of each request remain.
 
     \notecue{Watch for}{The student is an ordinary dense model, so it needs no special kernels. The cost is a full training run, and the student can also learn the teacher's mistakes.}
@@ -561,6 +591,12 @@ tensor([[ 0.80,  0.00, -0.70],
     Two of the three steps do not need their own trip. After training, batch normalization multiplies each channel by a fixed number and adds another. The convolution already multiplies and adds, so those numbers can be folded into its weights and bias ahead of time. The ReLU can be applied before the result leaves the processor. One kernel then reads the input once and writes the output once.
 
     The traffic falls from 7.2 to 4 MB. Each transfer moves about 0.8 MB of activations. Both versions read 2.4 MB of weights, and the separate kernels also read the normalization parameters. It does not fall to a third, because the weights still have to be read.
+
+    \notecue{Work it out}{Count 802,816 bytes per feature map, 2,359,296 for the weights, and 2,048 for all scales and shifts.
+  \[\begin{gathered}% calc: fusion-traffic
+    \text{unfused: } (6 \times 802{,}816 + 2{,}359{,}296 + 2{,}048)\ \text{B} = 7{,}178{,}240\ \text{B}\\
+    \text{cut: } ((6 - 2) \times 802{,}816 + 2{,}048) / 7{,}178{,}240 \approx 44.8\%
+  \end{gathered}\]}
 
     \notecue{Watch for}{This is the traffic of one layer. The time saved is smaller when the layer spends most of its time on arithmetic.}
   }
@@ -842,6 +878,7 @@ tensor([[ 0.80,  0.00, -0.70],
     \item Sanh et al., ``DistilBERT, a Distilled Version of BERT,'' 2019.
     \item Hoefler et al., ``Sparsity in Deep Learning,'' JMLR 2021.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     The chapter covers everything in this lecture, and the self-check questions are a good test of your understanding. The interactive figure lets you work through the block-sparse multiplication one tile at a time.

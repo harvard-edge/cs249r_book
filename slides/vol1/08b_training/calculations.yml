@@ -1,0 +1,85 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/08_training/08_training.qmd
+calculations:
+  - id: fp16-update
+    values:
+      weight: {given: 0.5, source: "08b_training.tex, prediction prompt on the 16-bit weight slide"}
+      update: {given: 0.0001, source: "08b_training.tex, prediction prompt on the 16-bit weight slide"}
+      fraction: FLOAT_FORMAT_BITS['fp16'][1]
+      spacing: calc_float_spacing(weight, *FLOAT_FORMAT_BITS['fp16'])
+      exponent: int(weight.hex().split("p")[1])
+      gap_power: exponent - fraction
+      half_gap: spacing / 2
+    lines:
+      - '\text{upward spacing} = 2^{e-f} = 2^{<exponent> - <fraction>} = 2^{<gap_power>}'
+      - '\text{update: } <update> < 2^{<gap_power>} / 2 \approx <half_gap:.6f>'
+  - id: loss-scale
+    values:
+      scale: {given: 8, source: "Micikevicius et al., Mixed Precision Training, section 3.2, SSD example"}
+      limits: calc_float_range(*FLOAT_FORMAT_BITS['fp16'])
+      smallest: limits[2]
+      maximum: limits[0]
+      subnormal_power: int(smallest.hex().split("p")[1])
+      zero_power: int((smallest / 2 / scale).hex().split("p")[1])
+      upper: maximum / scale
+    lines:
+      - '\text{lower: } (2^{<subnormal_power>} / 2) / <scale> = 2^{<zero_power>} \qquad \text{upper: } <maximum:,> / <scale> = <upper:,>'
+  - id: attention-storage
+    values:
+      head: Scenarios.AttentionScores4096TokensFp32
+      tokens: head.seq_len
+      vectors: head.io_tensors
+      width: head.head_dim
+      matrices: head.stored_square_matrices
+      stats: head.row_statistics
+      size: head.bytes_per_value.m_as("byte")
+      standard: head.stored_standard.m_as("MB")
+      flash: head.stored_flash.m_as("MB")
+    lines:
+      - '\text{standard: } <tokens:,> \times (<vectors> \times <width> + <matrices> \times <tokens:,>) \times <size>\ \text{B} \approx <standard:.1f>\ \text{MB}'
+      - '\text{FlashAttention: } <tokens:,> \times (<vectors> \times <width> + <stats>) \times <size>\ \text{B} \approx <flash:.1f>\ \text{MB}'
+  - id: resident-batch
+    values:
+      step: Scenarios.Gpt2MixedPrecisionFlashAttentionOnH100
+      capacity: Hardware.Cloud.H100.memory.capacity.m_as("GB")
+      fixed: step.total.m_as("GB")
+      activations: step.activations.m_as("GB")
+      batch: step.batch_size
+      each: activations / batch
+      fit: int((capacity - fixed) / each)
+    lines:
+      - '\text{resident batch} = \lfloor(\text{capacity} - \text{fixed state}) / \text{activations per sequence}\rfloor'
+      - '\text{per sequence: } <activations:.4f>\ \text{GB} / <batch> \approx <each:.4f>\ \text{GB}'
+      - '\lfloor(<capacity:.4f> - <fixed>) / <each:.4f>\rfloor = <fit>'
+  - id: segment-peak
+    values:
+      schedule: Scenarios.Gpt2XlBatch32SegmentCheckpointed
+      segments: schedule.checkpoint_segments
+      layers: schedule.segment_layers
+      batch: schedule.micro_batch
+      tokens: schedule.sequence
+      width: Models.Language.GPT2.hidden_dim
+      depth: Models.Language.GPT2.layers
+      size: schedule.precision_bytes
+      saved: schedule.segment_inputs.m_as("GB")
+      full: schedule.activations("selective").m_as("GB")
+      peak: schedule.checkpointed_activations.m_as("GB")
+    lines:
+      - '\text{peak activations} = \text{saved inputs} + \text{activations for one segment}'
+      - '\text{inputs: } <segments> \times <batch> \times <tokens:,> \times <width:,> \times <size>\ \text{B} \approx <saved:.3f>\ \text{GB}'
+      - '(<saved:.3f> + <full:.4f> \times <layers> / <depth>)\ \text{GB} \approx <peak:.1f>\ \text{GB}'
+  - id: zero-sharding
+    values:
+      parameters: round(Models.Language.Llama3_8B.parameters.m_as("Bparam"))
+      gpus: Systems.Nodes.DGX_H100.accelerators_per_node
+      weights: GPT2NodeAllReduce.w_bytes
+      gradients: GPT2NodeAllReduce.g_bytes
+      optimizer: GPT2NodeAllReduce.k_bytes
+      combined: gradients + optimizer
+      total: weights + combined
+      first: parameters * (weights + gradients + optimizer / gpus)
+      second: parameters * (weights + combined / gpus)
+      third: parameters * total / gpus
+    lines:
+      - '\text{ZeRO-1: } <parameters>\ \text{billion} \times (<weights> + <gradients> + <optimizer>/<gpus>)\ \text{B} = <first>\ \text{GB}'
+      - '\text{ZeRO-2: } <parameters>\ \text{billion} \times (<weights> + <combined>/<gpus>)\ \text{B} = <second>\ \text{GB} \quad \text{ZeRO-3: } <parameters>\ \text{billion} \times (<total>/<gpus>)\ \text{B} = <third>\ \text{GB}'

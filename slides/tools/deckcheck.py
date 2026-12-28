@@ -67,7 +67,8 @@ notes          (error)   Every frame has a note that opens with
                          [N min] + [CORE]/[OPTIONAL]); no robotic ALL-CAPS
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
-                         note over 220 words (keeps Portrait US Letter study
+                         note over 220 words, or 260 with a worked formula
+                         (keeps Portrait US Letter study
                          notes cleanly clear of the footer); no \\frac,
                          \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
                          so write a/b or "the square root of"); no \\note between
@@ -153,6 +154,8 @@ for _v in ("vol1", "vol2", "vol3", "vol4"):
 
 NOTE_MIN, NOTE_MAX = 68.0, 73.0
 NOTE_WORD_LIMIT = 220
+FORMULA_NOTE_LIMIT = 260  # a note with a worked formula; measured to fit the notes page
+FORMULA_LINE_WORDS = 14  # a line of prose on the notes page holds about this many
 ACTIVITY_MIN_COUNT = 3
 ACTIVITY_LABELS = ("Predict", "Estimate", "Vote", "Diagnose", "Discuss", "Recall", "Your turn")
 ACTIVITY_GAP_WARN, ACTIVITY_GAP_ERR = 15.0, 16.0
@@ -1118,6 +1121,11 @@ def rule_notes(deck, vol, out):
         if kind == "notes":
             slide, line = deck.where(off)
             out("notes", "error", slide, line, msg)
+    # 2026-12-28: a cue after the closing brace of \note prints on the slide itself.
+    for f in deck.frames:
+        inside = sum(text.count(r"\notecue{") for text, _ in f.notes)
+        if deck.src.count(r"\notecue{", f.start, f.end) > inside:
+            out("notes", "error", f.num, f.line, "a \\notecue stands outside \\note{...}, so it prints on the slide")
     total = 0.0
     untagged = []
     content = [f for f in deck.frames if not f.backup and f.kind != "backup"]
@@ -1162,10 +1170,16 @@ def rule_notes(deck, vol, out):
             if stacked:
                 out("notes", "error", f.num, deck.line_of(off),
                     f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
-            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
-            if n > NOTE_WORD_LIMIT:
+            # 2026-12-28: a displayed formula line takes the room of one line of prose,
+            # however many LaTeX words it is made of.
+            formulas = re.findall(r"\\begin\{gathered\}.*?\\end\{gathered\}", text, re.S)
+            prose = re.sub(r"\\begin\{gathered\}.*?\\end\{gathered\}", " ", text, flags=re.S)
+            n = len(detex(re.sub(r"\\[A-Za-z]+", " ", prose)).split())
+            n += FORMULA_LINE_WORDS * sum(x.count(r"\\") + 1 for x in formulas)
+            limit = FORMULA_NOTE_LIMIT if formulas else NOTE_WORD_LIMIT
+            if n > limit:
                 out("notes", "error", f.num, deck.line_of(off),
-                    f"note has {n} words (limit {NOTE_WORD_LIMIT}; the notes PDF truncates it)")
+                    f"note has {n} words (limit {limit}; the notes PDF truncates it)")
     # Title and section-divider notes are always taught; an untagged one is a
     # warning. An untagged content note (a slide or a focus slide) is an error:
     # the instructor cannot tell whether it can be cut.

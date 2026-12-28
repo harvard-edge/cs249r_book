@@ -361,7 +361,7 @@ def yield_fig():
             left += v
         ax.text(0, 1.42, 'One scheduled hour (minutes)', fontsize=12, fontweight='bold', color=C['text'])
         a = alpha(k >= 2)
-        x0 = hour - st['attempts']
+        x0 = left - st['attempts']
         for lab, v, col in (('failed', fail, C['danger']), ('rejected', qa, C['neutral']), ('kept 14.73', kept, C['data'])):
             ax.barh(0, v, left=x0, color=col, height=0.55, edgecolor='white', lw=1.5, alpha=a)
             if v > 8:
@@ -370,7 +370,7 @@ def yield_fig():
                 up = lab == 'rejected'
                 ax.text(x0 + v / 2, 0.33 if up else -0.33, lab, ha='center', va='bottom' if up else 'top', fontsize=10.5, color=col, fontweight='bold', alpha=a)
             x0 += v
-        ax.text(hour - st['attempts'] - 0.8, 0, 'of the attempts:', ha='right', va='center', fontsize=12, color=C['text'], alpha=a)
+        ax.text(left - st['attempts'] - 0.8, 0, 'of the attempts:', ha='right', va='center', fontsize=12, color=C['text'], alpha=a)
         ax.set_xlim(0, hour)
         ax.set_ylim(-0.75, 1.6)
         ax.axis('off')
@@ -391,7 +391,7 @@ def wear():
     sp.save(fig, OUT / 'wear.svg')
 
 def bytes_fig():
-    rows = [('All streams, raw', 3121.6832, C['danger'], '3,122'), ('Navigation camera', 2219.4432, C['danger'], '2,219'), ('Compressed 8×', 390.2104, C['data'], '390'), ('Four action taps', 0.224, C['memory'], '0.22')]
+    rows = [('All streams, raw', 3121.6832, C['danger'], '3,122'), ('Navigation camera', 2219.4432, C['danger'], '2,219'), ('Compressed 8×', 390.2104, C['data'], '390'), ('Kinematics', 0.224, C['memory'], '0.22')]
     fig, ax = plt.subplots(figsize=(5.8, 2.7))
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 3 - i

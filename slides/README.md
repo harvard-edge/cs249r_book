@@ -76,7 +76,8 @@ slides/
 │   ├── lectures.py             # Canonical chapter ordering & portal/book manifest generator
 │   ├── booksections.py         # Book section numbers by label, for \bookref and \booksec
 │   ├── deckcheck.py            # Static deck contract validator
-│   └── fitcheck.py             # Overflow and rendered pixel-bleed checker
+│   ├── fitcheck.py             # Overflow and rendered pixel-bleed checker
+│   └── calc.py                 # Writes and checks the worked calculations in the notes
 ├── vol1/                       # Volume I decks (26 decks across 16 chapters + overview)
 ├── vol2/                       # Volume II decks (18 decks across 17 chapters + overview)
 ├── vol3/                       # Volume III decks (21 decks across 20 chapters + overview)
@@ -90,6 +91,67 @@ Each volume automatically wears its canonical print accent via `\mlsyssetup{volu
 The released decks show a “Your Name · Your University” placeholder and carry no institution logo; the title slide credits the book and its author, every footer carries mlsysbook.ai, and each deck closes with a short note from the author. An instructor adds their own with `\mlsyssetup{presenter={...}, affiliation={...}, instlogo={...}}`.
 
 Adopting instructors who want a different look can create their own variant by copying `beamerthememlsys.sty` and adjusting the color definitions. The API stays the same, so no `.tex` files need to change.
+
+## Where the Numbers Come From
+
+[MLSysIM](../mlsysim/) is the single source of truth for the hardware, systems, models, and core equations in the books, and the slides use the same source. The slides are a **snapshot** of one MLSysIM version: every number is plain text in the `.tex` file, so you can read, edit, and build a deck with LaTeX alone.
+
+```text
+  ┌───────────────────────────────────────────────┐
+  │             MLSysIM (one version)             │
+  │  hardware and nodes · models · core equations │
+  └───────┬───────────────────────────────┬───────┘
+          │                               │
+          │                 ┌─────────────▼─────────────┐
+          │                 │  The chapter's examples   │
+          │                 └─────────────┬─────────────┘
+          │ inputs                        │ inputs
+  ┌───────▼───────────────────────────────▼───────┐
+  │  calculations.yml, one per deck               │ ◄── numbers from papers,
+  │  each formula, and where its inputs come from │     with their citation
+  └───────────────────────┬───────────────────────┘
+                          │  calc.py update
+  ┌───────────────────────▼───────────────────────┐
+  │  Speaker notes, "Work it out"                 │
+  │  plain LaTeX, stamped with the version        │
+  └───────────────────────┬───────────────────────┘
+                          │  calc.py check
+  ┌───────────────────────▼───────────────────────┐
+  │  Do the notes match the file? Does the        │
+  │  printed arithmetic hold, units included?     │
+  └───────────────────────┬───────────────────────┘
+                          │  make
+                   PDF and PowerPoint
+```
+
+A slide gets a *Work it out* formula when a student needs it to redo a calculation that matters in the lecture. The formula appears first in words, then with its numbers.
+
+### Changing or adding a calculation
+
+Edit the deck's `calculations.yml`, not the formula in the notes. Then, from the repository root:
+
+```bash
+python3 slides/tools/calc.py update vol2/10_inference   # write the formulas into the notes
+python3 slides/tools/calc.py check                      # check every deck; changes nothing
+```
+
+To add one, put an entry in `calculations.yml` and an empty `\begin{gathered}% calc: <name>` ... `\end{gathered}` in the notes where it belongs. [`vol2/10_inference`](vol2/10_inference/) is a complete example, and the top of [`calc.py`](tools/calc.py) explains the format.
+
+Where an input belongs:
+
+| The number is | Take it from |
+|---|---|
+| A hardware, system, or model fact, or an equation more than one chapter uses | MLSysIM. If it is missing, add it there first, with its source. |
+| Part of one chapter's example | That chapter's own calculation |
+| A result from a paper, or an assumption stated on the slide | `calculations.yml`, as `{given: ..., source: ...}` |
+
+Write each formula on one line, with `/` for division, because PowerPoint notes cannot show stacked fractions.
+
+Open the calculation with one to three short sentences that say what each number is, in words, unless the slide or the note already does. A student who missed the lecture should be able to redo it from that page. A note with a formula can hold 260 words, counting each line of the formula as 14; other notes stop at 220. `deckcheck.py` checks both.
+
+### Moving to a new MLSysIM version
+
+Give MLSysIM a new version number before each slide release, so that one version always means one set of numbers. Then run `calc.py update`. It rewrites the formulas and the version line in every deck, and lists each one that changed, old and new. Read those slides again, including the title, the figure, and the sentences around the formula: `calc.py` updates only the formula. Its output is also the list of changes for the release notes.
 
 ## Contributing
 

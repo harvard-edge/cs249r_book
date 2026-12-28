@@ -280,10 +280,10 @@ def ruler():
     for i, e in enumerate(rows):
         y = len(rows) - 1 - i
         claimed, eff = (e['claimed_k'], e['effective_k'])
-        drawn = eff if eff is not None else 2
+        drawn = eff if eff is not None else 4
         ax.plot([drawn, claimed], [y, y], color=C['neutral_l'], lw=4, zorder=1)
         ax.plot([claimed], [y], 'o', color=C['neutral'], ms=8, zorder=2)
-        ax.plot([drawn], [y], 'o', color=C['danger'], ms=8, zorder=3)
+        ax.plot([drawn], [y], 'o' if eff is not None else '<', color=C['danger'], ms=8, zorder=3)
         ax.text(1.3, y, e['model'], ha='right', va='center', fontsize=10.5, color=C['text'])
         ax.text(190, y, f"{e['effective_label']} of {claimed:.0f}K", ha='left', va='center', fontsize=10.5, color=C['danger'], fontweight='bold')
     ax.set_xscale('log', base=2)
