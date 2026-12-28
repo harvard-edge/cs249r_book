@@ -35,7 +35,7 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
   'Derived query y: ι(y) = ι₁ ∪ ι₂ = {readme_7, fixture} · κ(y) = κ₁ ∩ κ₂ = {local test runner}',
   'Release check on package_search(y): search endpoint ∉ {local test runner} → REJECTED before dispatch',
   'Reader extraction x: claimed_tests_passed: true retains untrusted provenance ι(x) = {readme_7}',
-  'Evidence check on test pass: {readme_7} ⊈ Inf(o)={protected runner} → NOT recorded as a pass'
+  'Evidence check on test pass: {readme_7} ⊈ Inf(o_prop)={protected runner} → NOT recorded as a pass'
  ];
  function paint(from,to,p){
   const idx=p<1?from:to,moving=from!==to&&p<1;
@@ -58,7 +58,7 @@ window.MLSysFigureLessons["original-v3-taint-tracking-pipeline"]=async(root,cont
    tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);tokA.setAttribute('fill','#DC2626');
   }
   stamp.setAttribute('fill',(idx===2||idx===4)?'#DC2626':'#7C3AED');
-  phoneStamp.textContent=stamp.textContent=['2 labeled sources tagged','Label join: ι union, κ intersection','Egress blocked: r ∉ κ(y)','Untrusted claim isolated as data','Integrity blocked: ι(x) ⊈ Inf(o)'][idx];
+  phoneStamp.textContent=stamp.textContent=['2 labeled sources tagged','Label join: ι union, κ intersection','Egress blocked: r ∉ κ(y)','Untrusted claim isolated as data','Integrity blocked: ι(x) ⊈ Inf(o_prop)'][idx];
   readout.textContent=moving&&to===2?'May the search endpoint receive the derived query under its recipient label?':moving&&to===4?'Does the README assertion satisfy the evidence policy for a test pass?':readouts[idx];
   invariant.textContent='An operation must satisfy both checks. The recipient must be permitted, and the policy must accept every source that influenced the operation.';
   root.dataset.values=JSON.stringify({step:idx,release_allowed:false,evidence_accepted:false});
