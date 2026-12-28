@@ -129,12 +129,15 @@ class CommAlphaBeta:
     roce_beta_gb_per_s_str = fmt_bandwidth(roce_beta, unit=GB / second, precision=1, commas=False)
     tcp_alpha_us_str = fmt_time(tcp_alpha_us * microsecond, unit=microsecond, precision=0, commas=False)
     nvlink_bw_gb_per_s_str = fmt_bandwidth(nvlink_h100_bw, unit=GB / second, precision=0, commas=False)
+    nvlink_name_str = Hardware.Cloud.H100.nvlink.name
     pcie_bw_gb_per_s_str = fmt_bandwidth(pcie_gen5_bw, unit=GB / second, precision=0, commas=False)
     nvlink_alpha_range_str = fmt_qty_range(nvlink_alpha_lo, nvlink_alpha_hi, microsecond, precision=0, commas=False)
     pcie_alpha_range_str = fmt_qty_range(pcie_alpha_lo, pcie_alpha_hi, microsecond, precision=0, commas=False)
     crossover_kb_str = fmt_qty_int(crossover, KB, commas=False)
     ring_n_str = fmt_count(ring_n_gpus, commas=False)
     grad_layer_mb_range_str = fmt_range(grad_layer_mb_min, grad_layer_mb_max, precision=0, commas=False, unit="MB")
+    grad_layer_max_str = fmt_int(grad_layer_mb_max)
+    node_str = fmt_int(Systems.Nodes.DGX_H100.accelerators_per_node)
 ```
 
 ::: {#psp-appendix-communication-alpha-beta-model-matters .callout-perspective title="Why this matters"}
@@ -147,11 +150,11 @@ Every point-to-point transfer on a network follows the same pattern: the sender 
 
 $$ \PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+ \frac{\PointToPointMessageSize}{\LinkBandwidth} $$ {#eq-alpha-beta}
 
-Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!startup latency} (seconds), the fixed cost of initiating a message including software overhead, network interface card (NIC) processing, and routing setup. $\LinkBandwidth$ is the **link bandwidth**\index{Alpha-beta model!link bandwidth} (bytes/s), the sustained data rate after startup. $\PointToPointMessageSize$ is the **message size**\index{Alpha-beta model!message size} (bytes). The model decomposes every transfer into exactly two costs: a per-message cost ($\MessageStartupLatency$) paid regardless of size, and a size-dependent cost ($\PointToPointMessageSize/\LinkBandwidth$) that scales linearly with the payload. This decomposition drives all the algorithm selection decisions in @sec-appdx-comm-foundations-algorithm-selection, and the baseline $\MessageStartupLatency$ and $\LinkBandwidth$ parameters span more than an order of magnitude across intra-node NVLink and PCIe, inter-node InfiniBand and RoCE fabrics, and kernel TCP stacks (@tbl-alpha-beta-params).
+Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!startup latency} (seconds), the fixed cost of initiating a message including software overhead, network interface card (NIC) processing, and routing setup. $\LinkBandwidth$ is the **link bandwidth**\index{Alpha-beta model!link bandwidth} (bytes/s), the sustained data rate after startup. $\PointToPointMessageSize$ is the **message size**\index{Alpha-beta model!message size} (bytes). The model decomposes every transfer into exactly two costs: a per-message cost ($\MessageStartupLatency$) paid regardless of size, and a size-dependent cost ($\PointToPointMessageSize/\LinkBandwidth$) that scales linearly with the payload. This decomposition explains the ring–tree crossover in @sec-appdx-comm-foundations-ring-vs-tree, and the baseline $\MessageStartupLatency$ and $\LinkBandwidth$ parameters span more than an order of magnitude across intra-node NVLink and PCIe, inter-node InfiniBand and RoCE fabrics, and kernel TCP stacks (@tbl-alpha-beta-params).
 
 | **Interconnect**                                              |      **$\MessageStartupLatency$ (latency)**     |          **$\LinkBandwidth$ (bandwidth)**         | **Typical role**                 |
 |:--------------------------------------------------------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------|
-| **NVLink 4.0 (H100)**                                         | `{python} CommAlphaBeta.nvlink_alpha_range_str` |  `{python} CommAlphaBeta.nvlink_bw_gb_per_s_str`  | Intra-node GPU-to-GPU            |
+| **`{python} CommAlphaBeta.nvlink_name_str` (H100)**           | `{python} CommAlphaBeta.nvlink_alpha_range_str` |  `{python} CommAlphaBeta.nvlink_bw_gb_per_s_str`  | Intra-node GPU-to-GPU            |
 | **PCIe Gen5**                                                 |  `{python} CommAlphaBeta.pcie_alpha_range_str`  |   `{python} CommAlphaBeta.pcie_bw_gb_per_s_str`   | CPU-GPU, NIC-GPU                 |
 | **InfiniBand NDR (`{python} CommAlphaBeta.ib_ndr_line_str`)** |   `{python} CommAlphaBeta.ib_ndr_alpha_us_str`  | `{python} CommAlphaBeta.ib_ndr_beta_gb_per_s_str` | Inter-node (high-end clusters)   |
 | **InfiniBand HDR (`{python} CommAlphaBeta.ib_hdr_line_str`)** | `{python} CommAlphaBeta.ib_hdr_alpha_range_str` | `{python} CommAlphaBeta.ib_hdr_beta_gb_per_s_str` | Inter-node (previous generation) |
@@ -162,7 +165,7 @@ Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!
 
 ### Latency-dominated vs. bandwidth-dominated regimes {#sec-appdx-comm-foundations-regimes}
 
-Sending a 64-byte control flag over a single InfiniBand NDR hop takes nearly the same `{python} CommAlphaBeta.ib_ndr_alpha_us_str` as sending a 4 KB tensor, whereas a 100 MB gradient shard spends almost all of its transfer time streaming bytes at line rate. That contrast separates the $\MessageStartupLatency$-$\LinkBandwidth$ model into two operating regimes: for small messages, the startup latency $\MessageStartupLatency$ dominates and the link spends most of its time initiating transfers, whereas for large messages, the bandwidth term $\PointToPointMessageSize/\LinkBandwidth$ dominates and the startup cost becomes negligible. The **crossover message size**\index{Alpha-beta model!crossover message size} $\LatencyBandwidthCrossoverSize$, defined by @eq-crossover, is the point where both terms contribute equally:
+Sending a 64-byte control flag over a single InfiniBand NDR hop takes nearly the same `{python} CommAlphaBeta.ib_ndr_alpha_us_str` as sending a 4 KB tensor, whereas a `{python} CommAlphaBeta.grad_layer_max_str` MB gradient shard spends almost all of its transfer time streaming bytes at line rate. That contrast separates the $\MessageStartupLatency$-$\LinkBandwidth$ model into two operating regimes: for small messages, the startup latency $\MessageStartupLatency$ dominates and the link spends most of its time initiating transfers, whereas for large messages, the bandwidth term $\PointToPointMessageSize/\LinkBandwidth$ dominates and the startup cost becomes negligible. The **crossover message size**\index{Alpha-beta model!crossover message size} $\LatencyBandwidthCrossoverSize$, defined by @eq-crossover, is the point where both terms contribute equally:
 
 $$ \LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth$$ {#eq-crossover}
 
@@ -196,13 +199,13 @@ $$\LoggpLongMessageTime(\PointToPointMessageSize) \approx \SenderOverhead + \Log
 
 Unlike the $\MessageStartupLatency$-$\LinkBandwidth$ equation, this single-message formula separates endpoint processor overhead ($\SenderOverhead$, $\ReceiverOverhead$), network transit ($\LogpNetworkLatency$), and per-byte injection spacing ($\LongMessageGapPerByte$); the per-message injection gap $\MessageInjectionGap$ does not appear here because it bounds the interval between consecutive messages rather than the duration of one long transfer. Informal $\MessageStartupLatency$-$\LinkBandwidth$ approximations remain useful for ML profiling, but LogGP keeps these endpoint and injection parameters distinct from raw wire bandwidth.
 
-In most ML training scenarios, the $\MessageStartupLatency$-$\LinkBandwidth$ model is sufficient because gradient tensors are large enough that pipelining effects are secondary to raw bandwidth. The LogGP model becomes important when analyzing the overhead of many small control messages or when modeling the interaction between communication and computation overlap, situations that arise in fine-grained pipeline parallelism and asynchronous gradient updates. Whereas the $\MessageStartupLatency$-$\LinkBandwidth$ and LogGP equations describe single point-to-point transfers, the collective algorithms modeled next compose multiple point-to-point transfers, and their cost formulas derive directly from these point-to-point equations.
+In most ML training scenarios, the $\MessageStartupLatency$-$\LinkBandwidth$ model is sufficient because gradient tensors are large enough that pipelining effects are secondary to raw bandwidth. The LogGP model becomes important when analyzing the overhead of many small control messages or when modeling the interaction between communication and computation overlap, situations that arise in fine-grained pipeline parallelism and asynchronous gradient updates. Whereas the $\MessageStartupLatency$-$\LinkBandwidth$ and LogGP equations describe single point-to-point transfers, the collective algorithms modeled next compose multiple point-to-point transfers, and the cost formulas here use the startup and transfer terms of the first model.
 
 ## Collective Operation Complexity {#sec-appdx-comm-foundations-collective-complexity}
 
 ::: {#psp-appendix-communication-collective-complexity-matters .callout-perspective title="Why this matters"}
 
-Every synchronous data-parallel training step depends on a collective synchronization. The cost of that collective, rather than the cost of the matrix multiplies, often determines whether scaling from 8 GPUs to 256 is feasible. Understanding the cost of each collective helps estimate how much communication each parallelism strategy (data, tensor, pipeline, expert) adds at a given scale.
+Every synchronous data-parallel training step depends on a collective synchronization. The cost of that collective, rather than the cost of the matrix multiplies, often determines whether scaling from `{python} CommAlphaBeta.node_str` GPUs to `{python} CommAlphaBeta.ring_n_str` is feasible. Understanding the cost of each collective helps estimate how much communication each parallelism strategy (data, tensor, pipeline, expert) adds at a given scale.
 
 :::
 
@@ -238,7 +241,7 @@ This unsegmented tree algorithm trades bandwidth efficiency for latency efficien
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_params, fmt_time
 
-from mlsysim.core.units import BILLION, GB, MILLION, microsecond, ms, param, second
+from mlsysim.core.units import BILLION, BYTES_FP32, byte, GB, MILLION, microsecond, ms, param, second
 from mlsysim.physics import calc_ring_allreduce_time, calc_tree_allreduce_time
 
 class CommCollectives:
@@ -246,7 +249,7 @@ class CommCollectives:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr = Systems.Fabrics.InfiniBand_NDR
-    ring_n_gpus = Systems.Clusters.Research_256.total_accelerators
+    ring_n_gpus = CommAlphaBeta.ring_n_gpus
     ring_msg = 1 * GB  # scenario assumption: gradient tensor size
     ib_ndr_alpha_us = Systems.SwitchFabric.AlphaNdr.to(microsecond).magnitude
     ib_ndr_beta = ib_ndr.bandwidth
@@ -278,6 +281,7 @@ class CommCollectives:
     ib_ndr_alpha_us_str = fmt_time(ib_ndr_alpha_us * microsecond, unit=microsecond, precision=None, commas=False)
     ib_ndr_beta_gb_per_s_str = fmt_bandwidth(ib_ndr_beta, unit=GB / second, precision=0, commas=False)
     ring_msg_gb_str = fmt_memory(ring_msg, unit=GB, precision=0, commas=False)
+    scalar_bytes_str = fmt_int(BYTES_FP32.to(byte).magnitude)
     ring_msg_params_m_str = fmt_params(ring_msg_params * param, scale="M", precision=0, commas=False)
     ring_bw_ms_str = fmt_time(ring_data, ms, precision=2, commas=False)
     ring_startup_ms_str = fmt_time(ring_startup, ms, precision=3, commas=False)
@@ -363,7 +367,7 @@ NCCL automatically selects a collective algorithm based on message size and GPU 
 
 ### Ring vs. tree vs. recursive halving-doubling {#sec-appdx-comm-foundations-ring-vs-tree}
 
-Sending a 1 GB gradient tensor across 256 GPUs favors an algorithm that spreads bytes across every link, whereas synchronizing a 4-byte scalar loss flag favors an algorithm that finishes in the fewest hop steps. The ring algorithm minimizes bandwidth usage but pays a latency cost that grows linearly with $\DeviceCount$. The tree algorithm keeps the number of latency steps logarithmic but wastes bandwidth because it sends the full message at each level. Recursive halving-doubling splits the difference: it uses halving (like a tree) for the reduce phase and doubling for the gather phase, achieving near-optimal bandwidth with $\mathcal{O}(\log \DeviceCount)$ latency steps.
+Sending a `{python} CommCollectives.ring_msg_gb_str` gradient tensor across `{python} CommCollectives.ring_n_str` GPUs favors an algorithm that spreads bytes across every link, whereas synchronizing a `{python} CommCollectives.scalar_bytes_str`-byte scalar loss flag favors an algorithm that finishes in the fewest hop steps. The ring algorithm minimizes bandwidth usage but pays a latency cost that grows linearly with $\DeviceCount$. The tree algorithm keeps the number of latency steps logarithmic but wastes bandwidth because it sends the full message at each level. Recursive halving-doubling splits the difference: it uses halving (like a tree) for the reduce phase and doubling for the gather phase, matching the ring's minimum byte volume on uniform links with $\mathcal{O}(\log \DeviceCount)$ latency steps.
 
 The decision boundary between ring and tree depends on both message size and participant count. For the power-of-two case modeled by @eq-ring-allreduce and @eq-tree-allreduce, equating the two times gives the crossover in @eq-ring-tree-crossover:
 
@@ -380,7 +384,7 @@ The crossover $\RingTreeCrossoverPayload(\DeviceCount)$ separates payloads $\Col
 
 : **Algorithm Selection Guide**: Strengths and weaknesses of ring, tree, and recursive halving-doubling relative to the participant-dependent ring-tree crossover $\RingTreeCrossoverPayload(\DeviceCount)$ in @eq-ring-tree-crossover. {#tbl-algorithm-selection}
 
-No single column of @tbl-algorithm-selection wins every row, so collective libraries mix algorithms rather than committing to one. The basic recursive halving-doubling schedule approaches ring bandwidth with logarithmic latency steps only when the participant count is a power of two ($\DeviceCount = 2^{\RankCountBinaryExponent}$), whereas the ring handles arbitrary $\DeviceCount$ and composes cleanly inside hierarchical intra- and inter-node schedules.
+No single column of @tbl-algorithm-selection wins every row, so collective libraries mix algorithms rather than committing to one. The basic recursive halving-doubling schedule matches the ring's byte volume with logarithmic latency steps only when the participant count is a power of two ($\DeviceCount = 2^{\RankCountBinaryExponent}$), whereas the ring handles arbitrary $\DeviceCount$ and composes cleanly inside hierarchical intra- and inter-node schedules.
 
 ### Hierarchical AllReduce {#sec-appdx-comm-foundations-hierarchical}
 
@@ -451,8 +455,6 @@ $$ \PipelineBubbleFraction = \frac{\PipelineParallelDegree - 1}{\PipelineParalle
 
 For balanced stages with negligible transfer overhead, this formula applies to both GPipe (where all forward passes complete before any backward pass begins) and 1F1B (one-forward-one-backward interleaving). The 1F1B schedule has the same asymptotic bubble fraction but uses less peak memory because it retires microbatches earlier.
 
-The bubble fraction depends on the ratio of stages to microbatches, so adding more microbatches for a fixed number of stages amortizes the pipeline fill and drain across more useful work. As a rule of thumb, keeping bubble overhead at or below 20 percent requires $\MicrobatchCount\geq 4(\PipelineParallelDegree - 1)$, while staying strictly below 20 percent requires $\MicrobatchCount> 4(\PipelineParallelDegree - 1)$. The practical rule $\MicrobatchCount\geq 4\PipelineParallelDegree$ is a convenient conservative target across typical stage depths and microbatch counts (@tbl-pipeline-bubble).
-
 ```{python}
 #| echo: false
 #| label: appendix-comm-pipeline
@@ -476,18 +478,21 @@ class CommPipeline:
     p_stages = 8
     m_microbatches = 16
     v_interleave = 4
+    small_stages = 4  # Second stage count in the table
+    batches = (8, m_microbatches, 32, 64)  # Table columns
+    bubble_limit = 0.20  # Target share of idle time
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     bubble_std = calc_pipeline_bubble(p_stages, m_microbatches)
     bubble_interleaved = (p_stages - 1) / (p_stages - 1 + m_microbatches * v_interleave)
-    bubble_p4_m8 = calc_pipeline_bubble(4, 8)
-    bubble_p4_m16 = calc_pipeline_bubble(4, 16)
-    bubble_p4_m32 = calc_pipeline_bubble(4, 32)
-    bubble_p4_m64 = calc_pipeline_bubble(4, 64)
-    bubble_p8_m8 = calc_pipeline_bubble(8, 8)
-    bubble_p8_m16 = calc_pipeline_bubble(8, 16)
-    bubble_p8_m32 = calc_pipeline_bubble(8, 32)
-    bubble_p8_m64 = calc_pipeline_bubble(8, 64)
+    bubble_p4_m8 = calc_pipeline_bubble(small_stages, batches[0])
+    bubble_p4_m16 = calc_pipeline_bubble(small_stages, batches[1])
+    bubble_p4_m32 = calc_pipeline_bubble(small_stages, batches[2])
+    bubble_p4_m64 = calc_pipeline_bubble(small_stages, batches[3])
+    bubble_p8_m8 = calc_pipeline_bubble(p_stages, batches[0])
+    bubble_p8_m16 = calc_pipeline_bubble(p_stages, batches[1])
+    bubble_p8_m32 = calc_pipeline_bubble(p_stages, batches[2])
+    bubble_p8_m64 = calc_pipeline_bubble(p_stages, batches[3])
     interleaved_bubble_reduction = bubble_std / bubble_interleaved
     boundaries_std = p_stages - 1
     boundaries_interleaved = p_stages * v_interleave - 1
@@ -497,7 +502,7 @@ class CommPipeline:
     check(3.0 < interleaved_bubble_reduction < 3.2, "Interleaved bubble reduction should be about 3.1x")
     check(transfer_ratio > v_interleave, "The last virtual stage has no outgoing activation transfer")
     check(
-        max(bubble_p4_m16, bubble_p4_m32, bubble_p4_m64, bubble_p8_m32, bubble_p8_m64) < 0.20,
+        max(bubble_p4_m16, bubble_p4_m32, bubble_p4_m64, bubble_p8_m32, bubble_p8_m64) < bubble_limit,
         "Prose: every table entry meeting the conservative rule stays under 20%",
     )
     check(m_microbatches == 16, "Prose: the example uses sixteen microbatches")
@@ -518,14 +523,24 @@ class CommPipeline:
     bubble_p8_m16_pct_str = fmt_percent(bubble_p8_m16, precision=1, commas=False, style='symbol')
     bubble_p8_m32_pct_str = fmt_percent(bubble_p8_m32, precision=1, commas=False, style='symbol')
     bubble_p8_m64_pct_str = fmt_percent(bubble_p8_m64, precision=1, commas=False, style='symbol')
+    limit_str = fmt_percent(bubble_limit, style="prose")
+    small_stages_str = fmt_int(small_stages)
+    stages_str = fmt_int(p_stages)
+    interleave_str = fmt_int(v_interleave)
+    batches_8_str = fmt_int(batches[0])
+    batches_16_str = fmt_int(batches[1])
+    batches_32_str = fmt_int(batches[2])
+    batches_64_str = fmt_int(batches[3])
 ```
 
-| **Pipeline stages ($\PipelineParallelDegree$)** |          **$\MicrobatchCount$ = 8**          |          **$\MicrobatchCount$ = 16**          |          **$\MicrobatchCount$ = 32**          |          **$\MicrobatchCount$ = 64**          |
-|:------------------------------------------------|:--------------------------------------------:|:---------------------------------------------:|:---------------------------------------------:|:---------------------------------------------:|
-| **$\PipelineParallelDegree$ = 4**               | `{python} CommPipeline.bubble_p4_m8_pct_str` | `{python} CommPipeline.bubble_p4_m16_pct_str` | `{python} CommPipeline.bubble_p4_m32_pct_str` | `{python} CommPipeline.bubble_p4_m64_pct_str` |
-| **$\PipelineParallelDegree$ = 8**               | `{python} CommPipeline.bubble_p8_m8_pct_str` | `{python} CommPipeline.bubble_p8_m16_pct_str` | `{python} CommPipeline.bubble_p8_m32_pct_str` | `{python} CommPipeline.bubble_p8_m64_pct_str` |
+The bubble fraction depends on the ratio of stages to microbatches, so adding more microbatches for a fixed number of stages amortizes the pipeline fill and drain across more useful work. As a rule of thumb, keeping bubble overhead at or below `{python} CommPipeline.limit_str` requires $\MicrobatchCount\geq 4(\PipelineParallelDegree - 1)$, while staying strictly below `{python} CommPipeline.limit_str` requires $\MicrobatchCount> 4(\PipelineParallelDegree - 1)$. The practical rule $\MicrobatchCount\geq 4\PipelineParallelDegree$ is a convenient conservative target across typical stage depths and microbatch counts (@tbl-pipeline-bubble).
 
-: **Pipeline Bubble Fraction**: Percentage of GPU-time lost to pipeline bubbles for various stage counts and microbatch counts. The conservative choice $\MicrobatchCount\geq 4\PipelineParallelDegree$ keeps the modeled fraction below 20 percent. {#tbl-pipeline-bubble}
+| **Pipeline stages ($\PipelineParallelDegree$)**                          | **$\MicrobatchCount$ = `{python} CommPipeline.batches_8_str`** | **$\MicrobatchCount$ = `{python} CommPipeline.batches_16_str`** | **$\MicrobatchCount$ = `{python} CommPipeline.batches_32_str`** | **$\MicrobatchCount$ = `{python} CommPipeline.batches_64_str`** |
+|:-------------------------------------------------------------------------|:--------------------------------------------------------------:|:---------------------------------------------------------------:|:---------------------------------------------------------------:|:---------------------------------------------------------------:|
+| **$\PipelineParallelDegree$ = `{python} CommPipeline.small_stages_str`** |          `{python} CommPipeline.bubble_p4_m8_pct_str`          |          `{python} CommPipeline.bubble_p4_m16_pct_str`          |          `{python} CommPipeline.bubble_p4_m32_pct_str`          |          `{python} CommPipeline.bubble_p4_m64_pct_str`          |
+| **$\PipelineParallelDegree$ = `{python} CommPipeline.stages_str`**       |          `{python} CommPipeline.bubble_p8_m8_pct_str`          |          `{python} CommPipeline.bubble_p8_m16_pct_str`          |          `{python} CommPipeline.bubble_p8_m32_pct_str`          |          `{python} CommPipeline.bubble_p8_m64_pct_str`          |
+
+: **Pipeline Bubble Fraction**: Percentage of GPU-time lost to pipeline bubbles for various stage counts and microbatch counts. The conservative choice $\MicrobatchCount\geq 4\PipelineParallelDegree$ keeps the modeled fraction below `{python} CommPipeline.limit_str`. {#tbl-pipeline-bubble}
 
 Deeper pipelines require proportionally more microbatches to maintain high accelerator utilization. When the global batch size limits the microbatch count, systems must adopt alternative scheduling strategies to mitigate bubble overhead.
 
@@ -537,7 +552,7 @@ $$ \InterleavedPipelineBubbleFraction= \frac{\PipelineParallelDegree - 1}{\Pipel
 
 @Eq-interleaved-bubble assumes balanced virtual stages and $\MicrobatchCount \ge \PipelineParallelDegree$ (Megatron-LM's interleaved 1F1B schedule specifically requires $\MicrobatchCount$ to be an integer multiple of $\PipelineParallelDegree$). When $\MicrobatchCount < \PipelineParallelDegree$, physical devices stall between virtual chunks waiting for the first microbatch to wrap around the pipeline, so interleaving no longer yields the modeled $\VirtualPipelineStagesPerDevice$-fold bubble reduction.
 
-When the precondition holds, the microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = 8, $\MicrobatchCount$ = 16, and $\VirtualPipelineStagesPerDevice$ = 4, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction. Each microbatch crosses one fewer boundary than there are stages. Interleaving therefore increases the number of forward transfers from `{python} CommPipeline.boundaries_std_str` to `{python} CommPipeline.boundaries_interleaved_str` per microbatch. If each boundary carries the same activation volume, the interleaved schedule transfers about `{python} CommPipeline.transfer_ratio_mult_str` as many activation bytes per microbatch.
+When the precondition holds, the microbatch term in the denominator is multiplied by $\VirtualPipelineStagesPerDevice$ compared to @eq-pipeline-bubble, so the bubble reduction approaches $\VirtualPipelineStagesPerDevice$ when $\MicrobatchCount$ dominates $\PipelineParallelDegree - 1$. For $\PipelineParallelDegree$ = `{python} CommPipeline.stages_str`, $\MicrobatchCount$ = `{python} CommPipeline.batches_16_str`, and $\VirtualPipelineStagesPerDevice$ = `{python} CommPipeline.interleave_str`, the bubble fraction drops from `{python} CommPipeline.bubble_std_pct_str` to `{python} CommPipeline.bubble_interleaved_pct_str`, a `{python} CommPipeline.interleaved_bubble_reduction_mult_str` reduction. Each microbatch crosses one fewer boundary than there are stages. Interleaving therefore increases the number of forward transfers from `{python} CommPipeline.boundaries_std_str` to `{python} CommPipeline.boundaries_interleaved_str` per microbatch. If each boundary carries the same activation volume, the interleaved schedule transfers about `{python} CommPipeline.transfer_ratio_mult_str` as many activation bytes per microbatch.
 
 Interleaved scheduling highlights a recurring theme in distributed ML: communication granularity is a tunable knob. More frequent transfers improve overlap and reduce idle time, but they multiply the per-message startup cost and the bytes moved. Gradient compression strikes a related bargain from the other side, spending codec computation to move fewer bytes.
 
@@ -567,7 +582,7 @@ Gradient compression promises to reduce communication volume by 4--1000$\times$ 
 # │          InfiniBand NDR; breakeven_ms inverts the ring model for a target
 # │          uncompressed time and returns the time saved.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_time
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_time
 
 from mlsysim.core.units import GB, microsecond, ms
 from mlsysim.physics import calc_ring_allreduce_time
@@ -578,10 +593,12 @@ class CommCompression:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ib_ndr = Systems.Fabrics.InfiniBand_NDR
     ib_ndr_alpha = Systems.SwitchFabric.AlphaNdr
-    ring_n_gpus = Systems.Clusters.Research_256.total_accelerators
-    ring_msg = 1 * GB  # scenario assumption: gradient tensor size
+    ring_n_gpus = CommCollectives.ring_n_gpus
+    ring_msg = CommCollectives.ring_msg  # scenario assumption: gradient tensor size
     compress_ratio = 64  # scenario assumption
     compress_overhead = 2.0 * ms  # scenario assumption: codec cost
+    times = (10, 40, 100)  # Uncompressed collective times in ms
+    ratios = (4, 16, compress_ratio, 256)  # Codec ratios
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     ring_time = calc_ring_allreduce_time(ring_msg, ring_n_gpus, ib_ndr.bandwidth, ib_ndr_alpha)
@@ -617,7 +634,9 @@ class CommCompression:
         return (uncompressed - compressed).to(ms).magnitude
 
     budget_columns = (
-        lambda budget: tuple(tuple(float(fmt(budget(t, r), precision=1, commas=False)) for r in (4, 16, 64, 256)) for t in (10, 40, 100))
+        lambda budget, durations=times, factors=ratios: tuple(
+            tuple(float(fmt(budget(t, r), precision=1, commas=False)) for r in factors) for t in durations
+        )
     )(breakeven_ms)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -633,6 +652,13 @@ class CommCompression:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
+    short_ms_str = fmt_time(times[0] * ms, ms, precision=0, commas=False)
+    medium_ms_str = fmt_time(times[1] * ms, ms, precision=0, commas=False)
+    long_ms_str = fmt_time(times[2] * ms, ms, precision=0, commas=False)
+    low_mult_str = fmt_multiple(ratios[0])
+    mid_mult_str = fmt_multiple(ratios[1])
+    high_mult_str = fmt_multiple(ratios[2])
+    max_mult_str = fmt_multiple(ratios[3])
     ring_msg_gb_str = fmt_memory(ring_msg, unit=GB, precision=0, commas=False)
     compress_ratio_mult_str = fmt_multiple(compress_ratio, commas=False, precision=0)
     compress_overhead_ms_str = fmt_time(compress_overhead, ms, precision=0, commas=False)
@@ -642,18 +668,18 @@ class CommCompression:
     compressed_comm_ms_str = fmt_time(compressed_comm, ms, precision=1, commas=False)
     compressed_total_ms_str = fmt_time(compressed_total, ms, precision=1, commas=False)
     compress_speedup_mult_str = fmt_multiple(compress_speedup, precision=None, commas=False)
-    breakeven_4_10_str = fmt(breakeven_ms(10, 4), precision=1, commas=False)
-    breakeven_4_40_str = fmt(breakeven_ms(40, 4), precision=1, commas=False)
-    breakeven_4_100_str = fmt(breakeven_ms(100, 4), precision=1, commas=False)
-    breakeven_16_10_str = fmt(breakeven_ms(10, 16), precision=1, commas=False)
-    breakeven_16_40_str = fmt(breakeven_ms(40, 16), precision=1, commas=False)
-    breakeven_16_100_str = fmt(breakeven_ms(100, 16), precision=1, commas=False)
-    breakeven_64_10_str = fmt(breakeven_ms(10, 64), precision=1, commas=False)
-    breakeven_64_40_str = fmt(breakeven_ms(40, 64), precision=1, commas=False)
-    breakeven_64_100_str = fmt(breakeven_ms(100, 64), precision=1, commas=False)
-    breakeven_256_10_str = fmt(breakeven_ms(10, 256), precision=1, commas=False)
-    breakeven_256_40_str = fmt(breakeven_ms(40, 256), precision=1, commas=False)
-    breakeven_256_100_str = fmt(breakeven_ms(100, 256), precision=1, commas=False)
+    breakeven_4_10_str = fmt(breakeven_ms(times[0], ratios[0]), precision=1, commas=False)
+    breakeven_4_40_str = fmt(breakeven_ms(times[1], ratios[0]), precision=1, commas=False)
+    breakeven_4_100_str = fmt(breakeven_ms(times[2], ratios[0]), precision=1, commas=False)
+    breakeven_16_10_str = fmt(breakeven_ms(times[0], ratios[1]), precision=1, commas=False)
+    breakeven_16_40_str = fmt(breakeven_ms(times[1], ratios[1]), precision=1, commas=False)
+    breakeven_16_100_str = fmt(breakeven_ms(times[2], ratios[1]), precision=1, commas=False)
+    breakeven_64_10_str = fmt(breakeven_ms(times[0], ratios[2]), precision=1, commas=False)
+    breakeven_64_40_str = fmt(breakeven_ms(times[1], ratios[2]), precision=1, commas=False)
+    breakeven_64_100_str = fmt(breakeven_ms(times[2], ratios[2]), precision=1, commas=False)
+    breakeven_256_10_str = fmt(breakeven_ms(times[0], ratios[3]), precision=1, commas=False)
+    breakeven_256_40_str = fmt(breakeven_ms(times[1], ratios[3]), precision=1, commas=False)
+    breakeven_256_100_str = fmt(breakeven_ms(times[2], ratios[3]), precision=1, commas=False)
 ```
 
 Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, excluding codec time. Total time falls only if encoding and decoding together take less than the communication time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
@@ -687,17 +713,17 @@ The bandwidth term dominates the transfer when $\CollectivePayloadSize \gg \Late
 
 For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring in napkin math \ref{nbk-appendix-communication-top-k-compression-worth-it}, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. For a fixed payload, participant count, and compression ratio, lower bandwidth increases the time saved by compression. Higher bandwidth leaves less time for quantization or sparsification.
 
-| **Compression ratio ($\CompressionRatio$)** |  **AllReduce = 10 ms (max codec overhead, ms)** |  **AllReduce = 40 ms (max codec overhead, ms)** | **AllReduce = 100 ms (max codec overhead, ms)**  |
-|:--------------------------------------------|:-----------------------------------------------:|:-----------------------------------------------:|:------------------------------------------------:|
-| **4$\times$**                               |  `{python} CommCompression.breakeven_4_10_str`  |  `{python} CommCompression.breakeven_4_40_str`  |  `{python} CommCompression.breakeven_4_100_str`  |
-| **16$\times$**                              |  `{python} CommCompression.breakeven_16_10_str` |  `{python} CommCompression.breakeven_16_40_str` | `{python} CommCompression.breakeven_16_100_str`  |
-| **64$\times$**                              |  `{python} CommCompression.breakeven_64_10_str` |  `{python} CommCompression.breakeven_64_40_str` | `{python} CommCompression.breakeven_64_100_str`  |
-| **256$\times$**                             | `{python} CommCompression.breakeven_256_10_str` | `{python} CommCompression.breakeven_256_40_str` | `{python} CommCompression.breakeven_256_100_str` |
+| **Compression ratio ($\CompressionRatio$)**  | **AllReduce = `{python} CommCompression.short_ms_str` (max codec overhead, ms)** | **AllReduce = `{python} CommCompression.medium_ms_str` (max codec overhead, ms)** | **AllReduce = `{python} CommCompression.long_ms_str` (max codec overhead, ms)** |
+|:---------------------------------------------|:--------------------------------------------------------------------------------:|:---------------------------------------------------------------------------------:|:-------------------------------------------------------------------------------:|
+| **`{python} CommCompression.low_mult_str`**  |                  `{python} CommCompression.breakeven_4_10_str`                   |                   `{python} CommCompression.breakeven_4_40_str`                   |                  `{python} CommCompression.breakeven_4_100_str`                 |
+| **`{python} CommCompression.mid_mult_str`**  |                  `{python} CommCompression.breakeven_16_10_str`                  |                   `{python} CommCompression.breakeven_16_40_str`                  |                 `{python} CommCompression.breakeven_16_100_str`                 |
+| **`{python} CommCompression.high_mult_str`** |                  `{python} CommCompression.breakeven_64_10_str`                  |                   `{python} CommCompression.breakeven_64_40_str`                  |                 `{python} CommCompression.breakeven_64_100_str`                 |
+| **`{python} CommCompression.max_mult_str`**  |                 `{python} CommCompression.breakeven_256_10_str`                  |                  `{python} CommCompression.breakeven_256_40_str`                  |                 `{python} CommCompression.breakeven_256_100_str`                |
 
 : **Compression Break-Even Thresholds**: Maximum tolerable codec overhead (encode + decode) for compression to reduce total time, computed for a `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring as the actual collective-time difference $\TransferTimeForPayload(\CollectivePayloadSize)-\TransferTimeForPayload(\CollectivePayloadSize/\CompressionRatio)$. Only the bandwidth term shrinks under compression; the shared `{python} CommCompression.ring_startup_ms_str` ring startup floor cancels, so even at high compression ratios it is not part of the codec budget. {#tbl-compression-breakeven}
 
-Two scaling limits stand out across the rows of @tbl-compression-breakeven. First, because the shared `{python} CommCompression.ring_startup_ms_str` ring startup floor does not shrink when the payload is compressed, no entry in the 10 ms column reaches 10 ms, even at 256$\times$ compression. Second, 16$\times$ compression already brings each budget close to its ceiling, so pushing from 16$\times$ to 256$\times$ adds only modest extra headroom while typically increasing approximation error and codec complexity.
+Two scaling limits stand out across the rows of @tbl-compression-breakeven. First, because the shared `{python} CommCompression.ring_startup_ms_str` ring startup floor does not shrink when the payload is compressed, no entry in the `{python} CommCompression.short_ms_str` column reaches `{python} CommCompression.short_ms_str`, even at `{python} CommCompression.max_mult_str` compression. Second, `{python} CommCompression.mid_mult_str` compression already brings each budget close to its ceiling, so pushing from `{python} CommCompression.mid_mult_str` to `{python} CommCompression.max_mult_str` adds only modest extra headroom while typically increasing approximation error and codec complexity.
 
 ## Summary {.unnumbered}
 
-Apart from the LogGP extension, the communication models in this appendix rest on two hardware parameters, the startup latency $\MessageStartupLatency$ and the bandwidth $\LinkBandwidth$ of the $\MessageStartupLatency$-$\LinkBandwidth$ model (principle \ref{pri-alpha-beta-model}). They also rest on two workload parameters, the payload ($\PointToPointMessageSize$ or $\CollectivePayloadSize$) and, for collectives, the participant count $\DeviceCount$. The crossover size $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth$ separates latency-dominated from bandwidth-dominated transfers. Ring collectives carry a $(\DeviceCount-1)/\DeviceCount$ bandwidth factor and a latency term linear in $\DeviceCount$, while the unsegmented tree trades bandwidth for logarithmic latency, so message size relative to the crossover $\RingTreeCrossoverPayload(\DeviceCount)$ selects between the two. Pipeline parallelism adds the bubble fraction $\PipelineBubbleFraction = (\PipelineParallelDegree-1)/(\PipelineParallelDegree-1+\MicrobatchCount)$, which the rule $\MicrobatchCount\geq 4\PipelineParallelDegree$ keeps below 20 percent. Gradient compression pays only when codec overhead is smaller than the communication time it saves and any extra iterations needed to reach the same accuracy do not cancel the gain. Measuring $\MessageStartupLatency$ and $\LinkBandwidth$ for a cluster therefore yields a first-order prediction of its communication overhead.
+Apart from the LogGP extension, the communication models in this appendix rest on two hardware parameters, the startup latency $\MessageStartupLatency$ and the bandwidth $\LinkBandwidth$ of the $\MessageStartupLatency$-$\LinkBandwidth$ model (principle \ref{pri-alpha-beta-model}). They also rest on two workload parameters, the payload ($\PointToPointMessageSize$ or $\CollectivePayloadSize$) and, for collectives, the participant count $\DeviceCount$. The per-message crossover size $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth$ separates latency-dominated from bandwidth-dominated transfers. For a ring, the relevant size is the chunk sent in each round. Ring collectives carry a $(\DeviceCount-1)/\DeviceCount$ bandwidth factor and a latency term linear in $\DeviceCount$, while the unsegmented tree trades bandwidth for logarithmic latency, so message size relative to the crossover $\RingTreeCrossoverPayload(\DeviceCount)$ selects between the two. For balanced, noninterleaved stages with negligible transfer overhead, pipeline parallelism adds the bubble fraction $\PipelineBubbleFraction = (\PipelineParallelDegree-1)/(\PipelineParallelDegree-1+\MicrobatchCount)$, which the rule $\MicrobatchCount\geq 4\PipelineParallelDegree$ keeps below `{python} CommPipeline.limit_str`. Gradient compression pays only when codec overhead is smaller than the communication time it saves and any extra iterations needed to reach the same accuracy do not cancel the gain. Measuring $\MessageStartupLatency$ and $\LinkBandwidth$ for a cluster therefore yields a first-order prediction of its communication overhead.

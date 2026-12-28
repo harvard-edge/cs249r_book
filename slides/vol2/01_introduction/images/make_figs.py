@@ -35,7 +35,7 @@ Every value is from the rendered chapter (Volume II, Introduction) unless noted:
     A100s (Narayanan et al. 2021); Llama 3 405B 41 percent MFU on 16,384 GPUs
     (Dubey et al. 2024, Table 4); Llama 3 more than 90 percent effective
     training time (Dubey et al. 2024, Sec. 3.3.4).
-  - Reliability gap (Sec. 1.4.1, equation 2, figure 13): a^N; 0.999^1,000 =
+  - Reliability gap (Sec. 1.4.1, equation 3, figure 13): a^N; 0.999^1,000 =
     36.8 percent, 0.999^10,000 = 0.0045 percent, 0.9999^10,000 = 36.8 percent.
 
 Run from this folder: python3 make_figs.py

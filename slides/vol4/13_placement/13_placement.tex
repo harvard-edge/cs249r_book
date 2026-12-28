@@ -32,6 +32,11 @@
 \usetikzlibrary{arrows.meta}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{5}
+\mlsysroadmapitem{Inventory}{What do two paths on separate cores still share?}
+\mlsysroadmapitem{Memory}{Why does a mostly idle bus still delay a safety read?}
+\mlsysroadmapitem{Heat}{Why does the check stay late after inference stops?}
+\mlsysroadmapitem{Remedies}{What does each fix cost, and how do separated paths talk?}
+\mlsysroadmapitem{Refutation}{What measurement could prove the placement wrong?}
 
 \title{Workload Placement}
 \author{Vijay Janapa Reddi}
@@ -98,6 +103,12 @@
 
   At first a tick finishes at 340~$\mu$s, inside its deadline of 400~$\mu$s. After 24.7~s of inference the chip reaches 95~$^\circ$C, the governor halves the clock, and the same code finishes at 590~$\mu$s. Now suppose inference stops at that moment. When is the check on time again?
 
+  \notecue{Work it out}{Power drops immediately to idle. The chip cools toward 53 degrees Celsius with an 8 s time constant. A new tick starts every 1 ms.
+  \[\begin{gathered}% calc: cooling
+    \text{Cooling time} = 8\ \text{s} \times \ln((95 - 53) / (85 - 53)) \approx 2.17547\ \text{s}\\
+    \text{Whole periods} = \lfloor 2.17547\ \text{s} / 1\ \text{ms} \rfloor = 2{,}175
+  \end{gathered}\]}
+
   \notecue{Check}{The answer is C. The governor watches temperature, not load, and it restores the clock only when the chip has cooled to 85~$^\circ$C. That takes about two seconds. A and B assume that the slowdown ends when its cause ends, but the heat is still in the package. D goes too far, because the chip does cool.}
 
   \notecue{Watch for}{These numbers come from an illustrative model, not a measurement.}
@@ -150,7 +161,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We start with the first goal. Lecture 4 required the two paths to be independent, but it did not list the parts that could connect them. This section makes that list. It asks what is still shared after each path has a core of its own.
 }
-\mlsysdivider{What do two paths on separate cores still share?}{Workload Placement, \S13.1 and \S13.2}
+\mlsysdivider{What do two paths on separate cores still share?}{\bookref{sec-placement-silicon-substrate} and \booksec{sec-placement-two-paths-one-die}}
 \section{Inventory}
 
 \begin{frame}{This production board gives the safety MCU its own package}
@@ -180,7 +191,7 @@
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.8cm,keepaspectratio]{budget_step}{4}\\[0.15cm]
   {\small 400 MHz lockstep MCU, 1 kHz tick.\enspace Proposer: 40\,ms of each 50\,ms chunk period on the SoC.}
-  \mlsyscredit{Workload Placement, \S13.2: sub-costs 40 + 80 + 15\,µs (illustrative); WCET and deadline chosen; 50 + 40\,µs blocking and interference (illustrative).}
+  \mlsyscredit{\bookref{sec-placement-two-paths-one-die}: sub-costs 40 + 80 + 15\,µs (illustrative); WCET and deadline chosen; 50 + 40\,µs blocking and interference (illustrative).}
   \note{
   \mlsysnotemeta{3 min}{Core}%
   To judge a shared resource, we need to know how much delay the check can stand. This bar shows one tick on our robot's microcontroller, drawn along a period of 1~ms. With nothing else running, the check takes 135~$\mu$s. In that time it reads the sensors, tests the stopping envelope, and prepares the motor commands. We declared 250~$\mu$s as its worst case. The deadline is at 400~$\mu$s, but the microcontroller's own other tasks can take 90~$\mu$s of that, so the check has to finish its work within 310~$\mu$s.
@@ -204,7 +215,7 @@
       {\footnotesize\textcolor{vred}{Red: shared.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Redrawn from Workload Placement, \S13.2.3, figure 1.}
+  \mlsyscredit{Redrawn from \bookref{placement:four-candidate-placements-against-one-shared-resource-inventory}, figure 1.}
   \note{
   \mlsysnotemeta{3.5 min}{Core}%
   Now we can ask where the check might run. The diagram marks four candidates, (a) to (d), and the red blocks are shared with the proposer. Candidate (a) runs the check on the same application cores as Linux. Candidate (b) gives it real-time cores of its own, yet it still uses the same cache and memory controller and depends on the same clock, power rail, and reset. Candidate (c) is a safety island, a small protected processor on the same die with its own clock, rail, and memory. It avoids most of the red blocks but stays in the same hot package. Candidate (d) is a separate microcontroller, and it shares only the battery, the board supply, and the chassis environment.
@@ -237,7 +248,7 @@
       {\footnotesize Jetson AGX Orin}
     \end{column}
   \end{columns}
-  \mlsyscredit{Workload Placement, \S13.2.3, tables 1 and 2 (NVIDIA 2023, 2026). Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
+  \mlsyscredit{\bookref{placement:four-candidate-placements-against-one-shared-resource-inventory}, tables 1 and 2 (NVIDIA 2023, 2026). Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
   The same comparison is easier to audit as a table, with one shared resource in each row. Read down a column to see what a candidate still depends on. Candidate (a) shares everything, and (b) separates only the cores. Candidate (c) separates much more, and on this table alone it looks like a good choice.
@@ -289,14 +300,14 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The list tells us what is shared, but not how much harm the sharing does. We take memory first. For this section, imagine the check running on the main SoC, as in candidates (a) and (b). The puzzle is how it can be late when the memory bus is idle most of the time.
 }
-\mlsysdivider{Why does a mostly idle bus still delay a safety read?}{Workload Placement, \S13.3}
+\mlsysdivider{Why does a mostly idle bus still delay a safety read?}{\bookref{sec-placement-resource-contention}}
 \section{Memory}
 
 \begin{frame}{A safety read waits behind the proposer's weight transfers}
   \centering
   \safeimg[width=0.80\textwidth,height=5.05cm,keepaspectratio]{socmem.pdf}\\[0.2cm]
   {\small One backlog: 360,448\,B at 204\,GB/s + 3 row conflicts $\times$ 37.5\,ns = \textbf{1.879\,µs}}
-  \mlsyscredit{Workload Placement, \S13.3.1, equation 1 and Napkin Math 13.1 (LPDDR5 at 6,400 MT/s; backlog illustrative).}
+  \mlsyscredit{\bookref{placement:dram-bank-conflicts-axi4-burst-slicing-and-arbiter-starvation}, equation 1 and Napkin Math 13.1 (LPDDR5 at 6,400 MT/s; backlog illustrative).}
   \note{
   \mlsysnotemeta{2 min}{Core}%
   An average hides the problem, so we follow a single read. Lecture 3 showed that running a neural network means streaming its weights from memory. In this diagram the network's accelerator, the neural processing unit or NPU, shares one memory controller with the cores that run the safety check. The check needs 4~KB of sensor data. When its request arrives, the controller already holds a block of network weights, a camera transfer, and a telemetry record. If requests are served in order, the read waits for all of them.
@@ -305,16 +316,22 @@
 }
 \end{frame}
 
-\begin{frame}{61 queued backlogs reach the declared bound}
+\begin{frame}{61 queued backlogs fit within the declared bound}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.05cm,keepaspectratio]{backlog_step}{5}\\[0.05cm]
-  \uncover<4->{\small Between 61 and 93 backlogs the tick is \textbf{on time} yet \textbf{refutes} the placement.}
+  \uncover<4->{\small With 62 to 93 backlogs, the tick is \textbf{on time} yet \textbf{refutes} the placement.}
   \mlsyscredit{Workload Placement, Napkin Math 13.1, fig.\ 2 (derived); Explore: Loaded Tick on mlsysbook.ai.}
   \note{
   \mlsysnotemeta{3.5 min}{Core}%
-  A wait of 2~$\mu$s is small beside a bound of 250~$\mu$s, so the question is how many such backlogs the check can stand. Each row of the chart is one tick, and the hatched part is time spent waiting. With 61 backlogs ahead of the read, the tick reaches the declared worst case. With 93, it has used all the time before the deadline. Between those two counts the command still goes out on time, yet the tick has taken longer than we said it ever would. The placement claimed that the proposer adds nothing, and that claim is now false.
+  A wait of 2~$\mu$s is small beside a bound of 250~$\mu$s, so the question is how many such backlogs the check can stand. Each row of the chart is one tick, and the hatched part is time spent waiting. With 61 backlogs ahead of the read, the tick finishes just below the declared worst case. With 93, it has used nearly all the time before the deadline. Between those two counts the command still goes out on time, yet the tick has taken longer than we said it ever would. The placement claimed that the proposer adds nothing, and that claim is now false.
 
   Because 61 is a long queue, simple waiting looks like a weak threat. The last row shows what that comfort rests on. The other rows assume that traffic is spread evenly over 16 memory channels. If it all lands on one channel, 4 backlogs already bring the tick to 249~$\mu$s.
+
+  \notecue{Work it out}{Subtract the 135 microsecond unloaded tick and snapshot service from the bound. Divide by the wait per backlog at peak bandwidth. All times are in microseconds, with three row penalties per backlog.
+  \[\begin{gathered}% calc: backlogs
+    \text{All channels: } \lfloor (250 - 135 - 0.02008) / 1.87940 \rfloor = 61\\
+    \text{One channel: } \lfloor (250 - 135 - 0.32125) / 28.38293 \rfloor = 4
+  \end{gathered}\]}
 
   \notecue{Watch for}{This model serves requests in order. Many real controllers first serve requests to a row that is already open, so a streaming network can keep passing the safety read.}
 }
@@ -324,7 +341,7 @@
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.7cm,keepaspectratio]{missregs_step}{2}\\[0.15cm]
   \uncover<2->{\small Every miss holds one of a few miss status holding registers (MSHRs) until DRAM answers.}
-  \mlsyscredit{Workload Placement, \S13.3.2 (schematic; the number of registers varies by processor).}
+  \mlsyscredit{\bookref{sec-placement-interference-mechanisms} (schematic; the number of registers varies by processor).}
   \note{
   \mlsysnotemeta{1.5 min}{Core}%
   Simple waiting left a wide margin, but a more serious problem sits one level above the memory, in the shared cache. The usual defense is to divide the cache, so that the proposer can no longer push out the data the check has stored. What stays shared is the set of registers that keep track of misses. When a request is not in the cache, the cache notes it in a miss status holding register, or MSHR, until memory answers.
@@ -335,7 +352,7 @@
 }
 \end{frame}
 
-\begin{frame}{A task with its own core and cache share slowed 346$\times$}
+\begin{frame}{A task with its own core slowed 346$\times$}
   \begin{columns}[c]
     \begin{column}{0.64\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{measured.pdf}
@@ -347,13 +364,13 @@
   \end{columns}
   \vspace{0.15cm}
   \centering
-  {\small Each measured task (the victim) had its own core and its own cache partition.}
-  \mlsyscredit{Valsan, Yun, Farshchi, RTAS 2016, Fig.~2(b) and 2(e), three co-runners. Bechtel and Yun, RTAS 2019, \S IV-C (Raspberry Pi 3). Photo: Evan-Amos, Wikimedia Commons.}
+  {\small Each measured task (the victim) had its own core. Only the Cortex-A53 cache was unpartitioned.}
+  \mlsyscredit{Valsan, Yun, Farshchi, RTAS 2016, Fig.~2(b) and 2(e), three co-runners. Bechtel and Yun, RTAS 2019, Figs.~4(b) and 5(a) (Raspberry Pi 3). Photo: Evan-Amos, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{1.5 min}{Optional}%
   This effect has been measured. In 2016 Valsan, Yun, and Farshchi gave a task its own core and its own part of the cache, and ran memory-hungry programs on the other cores. The purple bars show the slowdown when those programs only read. It reaches 10.6 times on the Cortex-A15, an Arm processor. When they write instead, the same processor slows the task 21.4 times.
 
-  In 2019 Bechtel and Yun went further and deliberately flooded the writeback buffer on a Raspberry Pi 3. Their task ran up to 346 times slower. Its code had not changed, and it had the core and the cache space that engineers usually rely on for isolation.
+  In 2019 Bechtel and Yun went further and deliberately flooded the writeback buffer on a Raspberry Pi 3. Their task ran up to 346 times slower without cache partitioning. Its code had not changed, and it had its own core. With PALLOC, it ran 371 times slower.
 
   \notecue{Watch for}{The measured tasks spent most of their time waiting on memory. Our check may not, so its time cannot be multiplied by 346.}
 }
@@ -372,12 +389,12 @@
       \uncover<2->{\footnotesize At $S=21$: \textbf{\textcolor{vred}{4.3\%}} (deadline: 6.5\%)\\ At $S=300$: \textbf{\textcolor{vred}{0.28\%}}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Workload Placement, \S13.3.2, equation 2. Slowdowns: Valsan et al.\ 2016; Bechtel and Yun 2019. Derived.}
+  \mlsyscredit{\bookref{sec-placement-interference-mechanisms}, equation 2. Slowdowns: Valsan et al.\ 2016; Bechtel and Yun 2019. Derived.}
   \note{
   \mlsysnotemeta{2 min}{Core}%
   In published tests, whole tasks ran up to 21 times slower when other programs streamed through the shared cache, and more than 300 times slower under a deliberate attack. Those tasks spent most of their time waiting on memory, so we assume that the same factors apply only to the part of our check that waits on misses. What matters is how large that part is. Call that share $\varphi$ and the slowdown $S$. The curve shows the largest share the check can afford before a tick runs past 250~$\mu$s.
 
-  At a slowdown of 21, the limit is 4.3\%. Such a small share sounds harmless, yet it breaks the bound. At 300, the limit is well under one percent. Waiting in the memory queue took more than 61 backlogs to do the same damage, so miss handling is the greater danger. There are two ways out. If the check runs from private memory, as in candidates (c) and (d), the share falls to zero. If the proposer's traffic is limited, the slowdown stays small.
+  At a slowdown of 21, the limit is 4.3\%. Even a slight excess breaks the bound. At 300, the limit is well under one percent. Waiting in the memory queue took more than 61 backlogs to do the same damage, so miss handling is the greater danger. There are two ways out. If the check runs from private memory, as in candidates (c) and (d), the share falls to zero. If the proposer's traffic is limited, the slowdown stays small.
 
   \notecue{Watch for}{The curve shows what the check can tolerate, not what will happen. Finding the actual share means profiling the check on its target processor.}
 }
@@ -418,7 +435,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Memory delays end soon after the traffic stops. The opening example was different, because the check stayed late for about two seconds after the network had gone quiet. This section explains what holds that delay and why stopping the network does not remove it.
 }
-\mlsysdivider{Why does the check stay late after inference stops?}{Workload Placement, \S13.4}
+\mlsysdivider{Why does the check stay late after inference stops?}{\bookref{sec-placement-thermal-timing-coupling}}
 \section{Heat}
 
 \begin{frame}{Every chip on the board sheds heat into one plate}
@@ -476,12 +493,19 @@ tj-thermal \{\\
   \centering
   \safeimg[width=0.92\textwidth,height=4.4cm,keepaspectratio]{ladder.pdf}\\[0.12cm]
   {\small Droop: a 6\,A step in 2\,ns pulls a shared 0.85\,V supply rail down by \textbf{138\,mV} (modeled).}
-  \mlsyscredit{Workload Placement, \S13.4 ladder and \S13.3.3 (illustrative package: 30\,pH, 8\,m$\Omega$).}
+  \mlsyscredit{\bookref{sec-placement-thermal-timing-coupling} ladder and \booksec{placement:power-rail-interference} (illustrative package: 30\,pH, 8\,m$\Omega$).}
   \note{
   \mlsysnotemeta{2 min}{Optional}%
   Memory acts in microseconds and heat in seconds, and a third coupling is faster than both. This chart puts them on one time axis, where each labeled mark is a thousand times the one before. At the bottom is droop, a brief dip in the supply voltage. When the accelerator starts work, its current jumps within nanoseconds, and the wiring in the package resists the sudden change. In this model a shared supply of 0.85~V falls by 138~mV, and logic gates switch 39\% more slowly.
 
   The wide spread helps when something goes wrong. If late ticks line up with dips in the supply, the power network is the first suspect. If they line up with temperature, it is the clock governor.
+
+  \notecue{Work it out}{The package has 30 pH inductance and 8 milliohms resistance. Current rises by 6 A in 2 ns. The alpha-power law uses a 420 mV threshold and exponent 1.3.
+  \[\begin{gathered}% calc: rail-droop
+    \text{Drop in mV} = 30 \times 6 / 2 + 8 \times 6 = 138\\
+    \text{Rail during dip in mV} = 850 - 138 = 712\\
+    \text{Delay ratio} = 712 / 850 \times ((850 - 420) / (712 - 420))^{1.3} \approx 1.3854
+  \end{gathered}\]}
 
   \notecue{Watch for}{Droop lasts nanoseconds, so it does not make the whole tick 39\% longer. The danger is that a signal arrives too late for its clock edge, or that the processor stretches its clock until the voltage recovers.}
 }
@@ -494,7 +518,7 @@ tj-thermal \{\\
   \mlsysnotemeta{0.5 min}{Core}%
   The proposer can reach the check through memory, heat, and power. This section asks what can be done about each, and what the cure costs. It then follows our robot's own choice, a separate microcontroller, and asks how two processors can exchange plans without either one waiting for the other.
 }
-\mlsysdivider{What does each fix cost, and how do separated paths talk?}{Workload Placement, \S13.5 and \S13.6}
+\mlsysdivider{What does each fix cost, and how do separated paths talk?}{\bookref{sec-placement-boundary-contract} and \booksec{sec-placement-isolation-decisions}}
 \section{Remedies}
 
 \begin{frame}{Each remedy targets certain couplings, at a cost}
@@ -516,7 +540,7 @@ tj-thermal \{\\
   \end{columns}
   \vspace{0.1cm}
   {\small A remedy aimed at the wrong coupling wastes capacity and leaves the tick late.}\\[0.1cm]
-  \mlsyscredit{Workload Placement, \S13.6, table 3 (condensed). Photo: Steve Jurvetson, CC BY 2.0, Wikimedia Commons.}
+  \mlsyscredit{\bookref{sec-placement-isolation-decisions}, table 3 (condensed). Photo: Steve Jurvetson, CC BY 2.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
   Suppose a loaded test finds the check running late. The table lists four remedies, from the smallest change to the largest. The first limits how much processor time and memory traffic each core may use. Its cost is idle capacity, because what is reserved for the check cannot be lent out. The second divides the cache and the memory banks, but we have seen that the miss registers stay shared. The third asks the proposer to do less, with a smaller model or a lower policy rate. That cuts traffic and heat, but the policy may do its task less well, and Lecture 3 warned that a quantized model must be tested as a new model.
@@ -525,20 +549,20 @@ tj-thermal \{\\
 }
 \end{frame}
 
-\begin{frame}{Predict: which fix rescues a task slowed 345$\times$?}
+\begin{frame}{Predict: which fix rescues a task slowed 346$\times$?}
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=3.55cm,keepaspectratio]{regulation_step}{2}\\[0.08cm]
-  {\small The slowed task already has its own core and its own cache partition.}\\[0.12cm]
-  {\normalsize\choice{A}{a faster core}\qquad\choice{B}{a larger partition}\qquad\answerat{2}{C}{cap the attackers' writes}}
-  \mlsyscredit{Bechtel and Yun, RTAS 2019, \S VI (MemGuard extended to writebacks; Raspberry Pi 3, three BwWrite attackers).}
+  {\small The slowed task already has its own core. The cache is unpartitioned.}\\[0.12cm]
+  {\normalsize\choice{A}{a faster core}\qquad\choice{B}{a cache partition}\qquad\answerat{2}{C}{cap the attackers' writes}}
+  \mlsyscredit{Bechtel and Yun, RTAS 2019, \S VI, Fig.~13 (MemGuard extended to writebacks; Raspberry Pi 3, three BwWrite attackers).}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  Here is a case that needs the right match. On a Raspberry Pi 3, Bechtel and Yun ran a task on its own core with its own part of the cache. Three other programs wrote to memory as fast as they could, and the task slowed 345 times. Would a faster core, a larger partition, or a cap on the other programs' writes rescue it?
+  Here is a case that needs the right match. On a Raspberry Pi 3, Bechtel and Yun ran a task on its own core without cache partitioning. Three other programs wrote to memory as fast as they could, and the task slowed 346 times. Would a faster core, a cache partition, or a cap on the other programs' writes rescue it?
 
-  \notecue{Check}{The answer is C. The task waits because the other programs keep the shared writeback buffer full. A tool called MemGuard gives each core an allowance of memory traffic and pauses a core that has used it up. The authors extended it to count writes, and a cap of 100~MB/s brought the slowdown to 1.34 times. A faster core would only reach the queue sooner. A larger partition protects stored data, which was not the trouble. Arm's hardware support, called MPAM, therefore offers bandwidth limits as well as cache partitions.}
+  \notecue{Check}{The answer is C. The task waits because the other programs keep the shared writeback buffer full. A tool called MemGuard gives each core an allowance of memory traffic and pauses a core that has used it up. The authors extended it to count writes, and a cap of 100~MB/s brought the slowdown to 1.34 times. A faster core would only reach the queue sooner. A cache partition protects stored data, which was not the trouble. Arm's hardware support, called MPAM, therefore offers bandwidth limits as well as cache partitions.}
 
-  \notecue{Watch for}{The cap must count writes as well as reads. It also holds the proposer back when the robot is parked. The earlier figure of 346 times comes from a separate test in the same paper.}
+  \notecue{Watch for}{The cap must count writes as well as reads. It also holds the proposer back when the robot is parked. The earlier figure of 346 times is the same unregulated slowdown.}
 }
 \end{frame}
 
@@ -595,6 +619,14 @@ tj-thermal \{\\
 
   The total is 63.3~ms. Lecture 12 left 131.0~mm of spare stopping distance, which the robot covers in 100.8~ms at 1.3~m/s. The plan fits, although a second round of inference would not. The same reasoning rules out asking a distant data center for each plan. RT-2, a robot model served that way, managed about five outputs a second in its smaller version. That is one every 200~ms, and our robot must renew its plan within 55~ms.
 
+  The 55~ms limit applies between admissions. Inference overlaps the previous plan's validation.
+
+  \notecue{Work it out}{Each byte takes eight clocks at 25,000 clocks per millisecond. Inference takes 40 ms. Deserialization, validation, activation, and the tick wait take 2, 18, 1, and 1 ms respectively.
+  \[\begin{gathered}% calc: admission
+    \text{Link time in ms} = 4{,}096 \times 8 / 25{,}000 = 1.31072\\
+    \text{Admission in ms} = 40 + 1.31072 + 2 + 18 + 1 + 1 = 63.31072
+  \end{gathered}\]}
+
   \notecue{Watch for}{The stage times are allowances. A test on the assembled board still has to confirm them.}
 }
 \end{frame}
@@ -632,7 +664,7 @@ tj-thermal \{\\
     \draw[ar] (e.east) -- (d.west);
   \end{tikzpicture}\par\vspace{0.05cm}
   {\small The admitted chunk runs while its lease and state checks hold; otherwise the fallback runs.}\par\vspace{-0.05cm}
-  \mlsyscredit{Linux v6.12, Documentation/locking/seqlock.rst (excerpt). Workload Placement, \S13.5.1; The Nervous System, the single-attempt seqlock.}
+  \mlsyscredit{Linux v6.12, Documentation/locking/seqlock.rst (excerpt). \bookref{placement:immutable-record-mailboxes-and-non-blocking-synchronization}; The Nervous System, the single-attempt seqlock.}
   \note{
   \mlsysnotemeta{2 min}{Core}%
   The plan has room to cross the board, but the proposer might crash halfway through writing it, and the check cannot wait to find out. Linux has the same problem between its own cores. The code at the top is its answer, a sequence lock. The writer changes a counter before and after each write, so an odd number means that a write is in progress. The reader copies the data and tries again whenever a write got in the way. A writer that dies partway through could keep that reader trying forever.
@@ -647,13 +679,19 @@ tj-thermal \{\\
   \centering
   \mlsyssteps[width=0.90\textwidth,height=4.4cm,keepaspectratio]{watchdog_step}{3}\\[0.1cm]
   {\small Early feed: skipped checks or a fast clock.\enspace Late feed: a stalled enforcer.}\\[0.05cm]
-  \uncover<3->{\footnotesize Machine's late trip: 5\,ms, \textbf{6.5\,mm} of travel at 1.3\,m/s before a dead enforcer is detected.}
-  \mlsyscredit{Workload Placement, \S13.5.2 and equation 5. Barr 2013 (Bookout v.\ Toyota). Derived.}
+  \uncover<3->{\footnotesize Late trip after last feed at 1.3\,m/s: nominal 5\,ms (6.5\,mm), latest 5.25\,ms (\textbf{6.825\,mm}).}
+  \mlsyscredit{\bookref{placement:windowed-watchdog-timers-and-execution-liveness} and equation 5. Barr 2013 (Bookout v.\ Toyota). Derived.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  The mailbox protects the check from a stalled proposer, but the robot also needs protection from a stalled check. A watchdog is a timer that the check must reset, or feed, after every tick. Lecture 4's watchdog objects only when a feed comes too late. The windowed kind also objects when one comes too early, which means that the check skipped some work or that its clock is running fast. The window must be wide enough for healthy ticks, which do not all take the same time. On the late side our robot waits 5~ms, or 6.5~mm of travel.
+  The mailbox protects the check from a stalled proposer, but the robot also needs protection from a stalled check. A watchdog is a timer that the check must reset, or feed, after every tick. Lecture 4's watchdog objects only when a feed comes too late. The windowed kind also objects when one comes too early, which means that the check skipped some work or that its clock is running fast. The window must be wide enough for healthy ticks, which do not all take the same time. The nominal timeout is 5~ms (6.5~mm of travel), rising to 5.25~ms (6.825~mm) at most.
 
   A feed on time does not prove that the work was done. In the Bookout v. Toyota case, the expert Michael Barr described a watchdog that a timer interrupt kept feeding after the control task had died. To catch that, an outside supervisor can demand an answer computed from the current tick's checks.
+
+  \notecue{Work it out}{Healthy feeds are 630 to 1,370 microseconds apart. The window must open by the earliest healthy feed. Each threshold can vary independently by 5 percent from nominal.
+  \[\begin{gathered}% calc: watchdog
+    \text{Nominal opening in µs} = 630 / (1 + 0.05) = 600 \quad \text{Earliest timeout in ms} = 5 \times (1 - 0.05) = 4.75\\
+    \text{Latest timeout in ms} = 5 \times (1 + 0.05) = 5.25 \quad 5.25\ \text{ms} \times 1.3\ \text{m/s} = 6.825\ \text{mm}
+  \end{gathered}\]}
 
   \notecue{Watch for}{A dead microcontroller cannot command the brakes. The motor drives need a stop that works without it.}
 }
@@ -666,7 +704,7 @@ tj-thermal \{\\
   \mlsysnotemeta{0.5 min}{Core}%
   The robot now has a placement, a budget for its link, and a watchdog. All of this is still design, and none of it has been measured. The last section asks what result would show that the placement is wrong, and where that evidence is kept.
 }
-\mlsysdivider{What measurement could prove the placement wrong?}{Workload Placement, \S13.7 and \S13.8}
+\mlsysdivider{What measurement could prove the placement wrong?}{\bookref{sec-placement-testing-separation} and \booksec{sec-placement-hardware-allocation}}
 \section{Refutation}
 
 \mlsysnote{
@@ -725,7 +763,7 @@ tj-thermal \{\\
       \photocap{A passing trace covers only the states it reached. A bound needs timing analysis.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Workload Placement, \S13.7.2 and \S13.7.3 (percentiles illustrative). FAA, Use of Multi-Core Processors, AC 20-193, 1/8/24.}
+  \mlsyscredit{\bookref{placement:worst-case-execution-time-analysis-methods} and \booksec{placement:adversarial-stress-testing-and-end-to-end-brake-onset-timing} (percentiles illustrative). FAA, Use of Multi-Core Processors, AC 20-193, 1/8/24.}
   \note{
   \mlsysnotemeta{2.5 min}{Optional}%
   One cycle can refute a claim, but no number of clean cycles can prove it. The chart shows an illustrative run of ten million ticks on the shared die. The blue bars are cold and idle, and all are well under the bound. The red bars are the same check on a warm chip with the proposer running. The median is still under 250~$\mu$s, so the typical tick looks healthy. The 99th percentile is not, and the slowest tick takes 468~$\mu$s.
@@ -749,7 +787,7 @@ tj-thermal \{\\
     test\_report\_digest & unset until a report exists\\\bottomrule
   \end{tabular}\\[0.3cm]
   {\small Pass rule, fixed before testing: loaded cycles $\le$ 250\,µs; brake onset $\le$ 82\,ms.}
-  \mlsyscredit{Workload Placement, \S13.8, table 4 (selected fields).}
+  \mlsyscredit{\bookref{sec-placement-hardware-allocation}, table 4 (selected fields).}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
   The evidence for a placement has to travel with the machine, so it goes into a record. The placement record says where the check runs and what was measured there. It also holds a digest, a kind of fingerprint, of Lecture 12's enforcement record, which ties the two together.
@@ -851,11 +889,12 @@ tj-thermal \{\\
     \item Wilhelm et al., ``The Worst-Case Execution-Time Problem,'' ACM TECS 2008.
     \item FAA, AC 20-193, \emph{Use of Multi-Core Processors}, 2024.
   \end{itemize}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{
   \mlsysnotemeta{0.5 min}{Core}%
   The chapter works through every calculation in this lecture, and it is worth doing the three Napkin Math examples by hand. The two interactive figures let you see how a backlog and a hot chip move the end of the tick. Among the papers, Rushby explains why separating memory and separating time are two different obligations. The MemGuard paper describes the limit on memory traffic, and Valsan and colleagues report the slowdowns caused by shared miss registers. Wilhelm and colleagues survey the ways to establish a worst-case execution time. The FAA guidance shows what a regulator asks of shared processors.
 
-  \notecue{In the book}{Workload Placement, \S13.1 to \S13.10; Checkpoints 13.1 to 13.3; Napkin Math 13.1 to 13.3 by hand.}
+  \notecue{In the book}{\bookref{sec-placement-silicon-substrate} to \booksec{sec-placement-summary}; Checkpoints 13.1 to 13.3; Napkin Math 13.1 to 13.3 by hand.}
 }
 \end{frame}
 

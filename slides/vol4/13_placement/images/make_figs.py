@@ -277,7 +277,7 @@ def missregs():
 
 def measured():
     kinds = ['network', 'network', 'network', 'danger', 'danger']
-    rows = [('Cortex-A9, read co-runners', 2.1, 'network', '2.1×'), ('Nehalem, read co-runners', 7.9, 'network', '7.9×'), ('Cortex-A15, read co-runners', 10.6, 'network', '10.6×'), ('Cortex-A15, write co-runners', 21.4, 'danger', '21.4×'), ('Cortex-A53, write attackers', 346.0, 'danger', '346×')]
+    rows = [('Cortex-A9, read co-runners', 2.1, 'network', '2.1×'), ('Nehalem, read co-runners', 7.9, 'network', '7.9×'), ('Cortex-A15, read co-runners', 10.6, 'network', '10.6×'), ('Cortex-A15, write co-runners', 21.4, 'danger', '21.4×'), ('Cortex-A53, write attackers\n(no partition)', 346.0, 'danger', '346×')]
     sp.hbars(str(OUT / 'measured.svg'), rows, '', log=True, xlabel='Slowdown of the measured task', size=(4.9, 3.0))
 
 def stallshare():
@@ -373,7 +373,7 @@ def ladder():
 
 def regulation():
     kinds = ['danger', 'data', 'data']
-    rows = [('no regulation', 345.0, 'danger', '345×'), ('writes capped 100 MB/s', 1.34, 'data', '1.34×'), ('writes capped 50 MB/s', 1.2, 'data', '1.2×')]
+    rows = [('no regulation', 346.0, 'danger', '346×'), ('writes capped 100 MB/s', 1.34, 'data', '1.34×'), ('writes capped 50 MB/s', 1.2, 'data', '1.2×')]
     for k in (1, 2):
         sp.hbars(str(OUT / f'regulation_step{k}.svg'), rows, '', log=True, step=1 if k == 1 else None, xlabel='Victim slowdown, Raspberry Pi 3, three write attackers', size=(5.8, 1.9))
 

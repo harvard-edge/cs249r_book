@@ -1,0 +1,84 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/03_network_fabrics/03_network_fabrics.qmd
+calculations:
+  - id: exposed-share
+    values:
+      compute: CliffSchedules.compute_ms
+      transfer: CliffSchedules.remote_ms
+      hidden: {given: 0.5, source: "Hypothetical overlap in the speaker note on the 30 ms AllReduce slide"}
+      exposed: transfer * (1 - hidden)
+      share: 100 * exposed / (compute + exposed)
+    lines:
+      - '\text{exposed share} = \text{exposed time} / (\text{compute time} + \text{exposed time})'
+      - '<transfer>\ \text{ms} \times (1 - <hidden>) = <exposed>\ \text{ms} \qquad <exposed> / (<compute> + <exposed>) \approx <share:.2f>\%'
+  - id: ring-chunk
+    values:
+      params: NetworkRunningExampleCluster.params.m_as("param") / 1e9
+      width: BYTES_FP16.m_as("B")
+      tensor: NetworkRunningExampleCluster.tensor_ways
+      stages: NetworkRunningExampleCluster.pipeline_stages
+      gpus: NetworkRunningExampleCluster.n_gpus
+      peers: NetworkRunningExampleCluster.data_replicas
+      slice_gb: NetworkRunningExampleCluster.gpu_grad.m_as("GB")
+      chunk: NetworkRunningExampleCluster.ring_chunk.m_as("MB")
+    lines:
+      - '\text{chunk} = <params>\ \text{billion} \times <width>\ \text{B} / (<tensor> \times <stages>) / [<gpus:,> / (<tensor> \times <stages>)] = <slice_gb:.5f>\ \text{GB} / <peers> \approx <chunk:.0f>\ \text{MB}'
+  - id: allreduce-fit
+    values:
+      rows: load_series("vol2/03_network_fabrics/data/nccl_allreduce_h100_node.csv").entries
+      cutoff: {given: 64, source: "Small-message cutoff in KiB for the median on the measured AllReduce slide, MeasuredAllReduce._cut in 05_collective_communication.qmd"}
+      size: {given: 8, source: "Message size in MiB in the shaded range of the measured AllReduce slide, NVIDIA exemplar-performance v26.08.00"}
+      floor: np.median([r["oop_time_us"] for r in rows if r["size_bytes"] <= cutoff * 1024])
+      rate: rows[-1]["oop_algbw_GBps"] * 1000
+      sample: next(r for r in rows if r["size_bytes"] == size * 1024 ** 2)
+      message: sample["size_bytes"]
+      observed: sample["oop_time_us"]
+      predicted: floor + message / rate
+      ratio: observed / predicted
+    lines:
+      - '\text{slowdown} = \text{measured time} / (\text{floor} + \text{bytes} / \text{bandwidth})'
+      - '<observed:.2f>\ \text{µs} / (<floor:.2f>\ \text{µs} + <message:,.0f>\ \text{B} / (<rate:,.0f>\ \text{B/µs})) \approx <observed:.2f> / <predicted:.2f> \approx <ratio:.2f>'
+  - id: cut-traffic
+    values:
+      payload: BisectionScaling.gradient.m_as("GB")
+      ranks: BisectionScaling.n_gpus
+      factor: BisectionScaling.ring_factor
+      senders: BisectionScaling.crossing_edges_per_direction
+      traffic: payload * factor * senders
+    lines:
+      - '\text{bytes each way} = \text{payload} \times \text{ring factor} \times \text{senders on one side}'
+      - '<payload>\ \text{GB} \times [2 \times (<ranks:,> - 1) / <ranks:,>] \times (<ranks:,> / 2) = <traffic:,.0f>\ \text{GB}'
+  - id: cut-bandwidth
+    values:
+      planes: TorusVsFatTree.planes
+      side: TorusVsFatTree.side
+      dims: TorusVsFatTree.plane_dims
+      nodes: TorusVsFatTree.n_nodes
+      rate: TorusVsFatTree.link_bw.m_as("GB/s")
+      torus: TorusVsFatTree.torus_bisect.m_as("TB/s")
+      tree: TorusVsFatTree.fat_tree_bisect.m_as("TB/s")
+    lines:
+      - '\text{one-way bandwidth} = \text{crossing links} \times \text{rate per link}'
+      - '\text{torus: } <planes> \times <side>^{<dims>} \times <rate>\ \text{GB/s} = <torus:.1f>\ \text{TB/s}'
+      - '\text{fat-tree: } (<nodes:,> / 2) \times <rate>\ \text{GB/s} = <tree:.1f>\ \text{TB/s}'
+  - id: incast-fill
+    values:
+      senders: IncastBurst.n_senders
+      incoming: IncastBurst.sender_bw.m_as("MB/microsecond")
+      outgoing: IncastBurst.egress_port.m_as("MB/microsecond")
+      net: senders * incoming - outgoing
+      buffer: Scenarios.IncastSuperPodUnit.buffer.m_as("MB")
+      time: buffer / net
+    lines:
+      - '\text{fill time} = <buffer>\ \text{MB} / [(<senders> \times <incoming> - <outgoing>)\ \text{MB/µs}] = <buffer>\ \text{MB} / (<net:.2f>\ \text{MB/µs}) \approx <time:.2f>\ \text{µs}'
+  - id: extra-hours
+    values:
+      gpus: Scenarios.DegradedTransceiverRun1K.fleet.total_accelerators
+      hours: Scenarios.DegradedTransceiverRun1K.run_duration.m_as("hour")
+      per_day: (1 * day).m_as("hour")
+      days: hours / per_day
+      slowdown: Scenarios.DegradedTransceiverRun1K.slowdowns["high"]
+      extra: gpus * hours * slowdown
+    lines:
+      - '\text{extra GPU-hours} = \text{GPUs} \times \text{original hours} \times \text{step time increase}'
+      - '<gpus:,> \times (<days> \times <per_day>\ \text{h}) \times <slowdown> = <extra:,.1f>\ \text{GPU-hours}'

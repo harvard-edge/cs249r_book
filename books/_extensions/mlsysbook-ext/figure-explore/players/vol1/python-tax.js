@@ -176,7 +176,7 @@
     }
 
     function updateLedger(i, n, eager) {
-      cards.storage.t.textContent = eager ? 'Global HBM Intermediates' : 'On-Chip SRAM + Output';
+      cards.storage.t.textContent = eager ? 'Global HBM Intermediates' : 'On-chip work and output';
       cards.host.v.textContent = eager
         ? (n < 5 ? `dispatch + launch op ${Math.min(5, Math.ceil((i + 1) / 2))} (${host} μs)` : `5 dispatches + launches done (${data.n_ops * host} μs)`)
         : (i < 12 ? 'compiled graph ready' : `1 dispatch + launch done (${host} μs)`);
@@ -188,7 +188,7 @@
         : (i >= 13 ? `5 fused ops run (${data.fused_compute_us} μs)` : 'idle');
       cards.storage.v.textContent = eager
         ? (n === 0 ? 'x₀ ready in HBM' : n === 5 ? 'x₅ written after four intermediate writes and reads' : `x${n} spilled to HBM`)
-        : (i >= 13 ? 'x₁–x₄ in SRAM; x₅ written once' : 'x₀ ready in HBM');
+        : (i >= 13 ? 'x₁–x₄ consumed on chip; x₅ written once' : 'x₀ ready in HBM');
     }
 
     function render(i, { stage, details }) {
@@ -214,7 +214,7 @@
       layout: 'compact',
       intro: 'Compare the host and device work included in two illustrative timelines for the same five operations.',
       title: 'What keeps the next kernel from starting?',
-      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs memory-bound kernels (1 μs when fused in SRAM via a 5× traffic cut). Both rows model the same five operations. The eager row pays dispatch and launch for every kernel; the compiled row pays each once.',
+      scope: 'Canonical Ops dispatch (10 μs) and kernel-launch (5 μs) values paired with the chapter scenario of five 1 μs memory-bound kernels (1 μs when fused if kernel time falls in proportion to the 5× reduction in traffic). The host and accelerator do not overlap their work. Both rows model the same five operations. The eager row pays dispatch and launch for every kernel; the compiled row pays each once.',
       steps,
       render,
       transition: ({ from, to, onFrame }) => {

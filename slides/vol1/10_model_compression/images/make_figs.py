@@ -494,7 +494,7 @@ from mlsysim.core.units import SEC_PER_DAY, SEC_PER_YEAR_LEAP
 from mlsysim import load_series
 _bar = 0.60  # the chapter's fixed MMLU bar (SmallestCapableModel.threshold)
 _all = sorted(load_series('vol1/10_model_compression/data/mmlu_dense_models.csv').entries, key=lambda r: r['date'])
-_rows = [r for r in _all if r['date'] >= '2021-07-01']  # plotted window
+_rows = _all
 _front = []
 for _r in _all:  # running smallest model at or above the bar, as in the book cell
     if _r['mmlu'] >= _bar and (not _front or _r['parameters'] < _front[-1]['parameters']):
@@ -507,11 +507,11 @@ fig, ax = plt.subplots(figsize=(4.1, 2.35))
 for hi, ck, sz in ((False, 'neutral_l', 16), (True, 'memory', 22)):
     pts = [r for r in _rows if (r['mmlu'] >= _bar) == hi]
     ax.scatter([_yr(r['date']) for r in pts], [r['parameters'] for r in pts], s=sz, color=C[ck], alpha=0.6 if hi else 1.0, linewidths=0, zorder=2 + hi)
-fx = [_yr(r['date']) for r in _front] + [2025.6]
+fx = [_yr(r['date']) for r in _front] + [_yr(_all[-1]['date'])]
 fy = [r['parameters'] for r in _front] + [_front[-1]['parameters']]
 ax.step(fx, fy, where='post', color=C['danger'], lw=2.2, zorder=4)
 # Only the ends and the first big step are named, where the label covers no point.
-labels = {'Gopher 280B': (30, 4, 'left'), 'Chinchilla 70B': (0, -15, 'center'), 'Qwen3-1.7B-Base': (-34, -20, 'right')}
+labels = {'Gopher 280B': (30, 6, 'left'), 'Chinchilla 70B': (-15, -15, 'center'), 'Qwen3-1.7B-Base': (-34, -20, 'right')}
 for _r in _front:
     if _r['model'] in labels:
         dx, dy, ha = labels[_r['model']]
@@ -522,14 +522,14 @@ for _r in _front:
             if ha == 'left':
                 leader['connectionstyle'] = 'angle3,angleA=0,angleB=60'
         ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', arrowprops=leader, fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.0, edgecolor='none', pad=0.4))
-ax.text(2021.55, 140000000.0, 'Blue: MMLU ≥ 60%.  Gray: below.', fontsize=11, color=C['memory'])
+ax.text(2020.1, 140000000.0, 'Blue: MMLU ≥ 60%.  Gray: below.', fontsize=11, color=C['memory'])
 ax.set_yscale('log')
 ax.set_ylim(100000000.0, 1000000000000.0)
 ax.set_yticks([1000000000.0, 10000000000.0, 100000000000.0, 1000000000000.0])
 ax.set_yticklabels(['1B', '10B', '100B', '1T'])
 ax.minorticks_off()
-ax.set_xticks([2022, 2023, 2024, 2025])
-ax.set_xlim(2021.5, 2025.7)
+ax.set_xticks([2020, 2021, 2022, 2023, 2024, 2025])
+ax.set_xlim(2020.0, 2025.8)
 ax.set_ylabel('Parameters (log)')
 ax.grid(axis='y', color=C['grid'], linewidth=0.6)
 sp.save(fig, out / 'smallest_capable.svg')

@@ -18,24 +18,19 @@ concept_map:
     - Independent adaptation choices
     - Context distillation
   claims:
-    Three homes for behavior: Fine-tuning changes only the proposal distribution, so stable procedure can move into
-      weights, deployment-varying contracts stay in context, and enforcement stays in the runtime.
-    Delivered-prefix serialization: 'Serialization preserves each selected response''s delivered input under a recorded tokenizer and
-      template configuration unless a reviewed transformation explicitly changes the example and preserves
-      its lineage.'
-    Loss masking: Loss is placed only on selected policy-response positions while prompts, refused proposals, and
-      observations stay as attended context with zero loss, because a trajectory has two authors and only one is
-      trained.
+    Three homes for behavior: Fine-tuning changes the policy's proposal distribution, so stable procedure can move into the weights
+      while current facts stay in context and enforcement stays in the runtime.
+    Delivered-prefix serialization: For each selected response, serialization must reconstruct the exact prompt and observation history
+      under the recorded template and tokenizer unless a documented transformation changes the
+      example.
+    Loss masking: Loss masking keeps the refusal visible while assigning direct prediction loss only to the selected
+      responses.
     Loss normalization: Token averaging and example averaging weight trajectories differently, so segmentation and
       microbatching silently re-weight the corpus unless the normalization rule is fixed.
-    Exposure bias: A disagreement rate measured on reference prefixes bounds excess task cost only by min(H, H^2
-      eps), while the same rate on learner states with bounded recovery cost gives a linear bound, so where imitation
-      error is measured sets the horizon penalty. Dataset aggregation supplies learner-state measurement by labeling the
-      states the learner's own rollouts reach, decaying reference execution across rounds, and admitting each label
-      only after a sandboxed continuation passes the verifier.
-    Preference training: When several admissible continuations succeed but differ in cost or risk, DPO over selected
-      spans raises the preferred record's reference-relative score against the dispreferred one from an identical
-      context.
+    Exposure bias: For horizon H, reference-state disagreement ε gives an excess-cost bound of min(H, H²ε), while
+      measuring disagreement on learner states with deviation cost bounded by u gives min(H, uHε).
+    Preference training: When alternatives with identical information both succeed, preference training shifts the odds toward
+      the preferred choice relative to the starting policy on the scored spans.
     Trajectory distillation: A costly teacher configuration generates trajectories that pass the same admission
       as any demonstration, so distillation from sampled tokens is imitation rather than soft-target matching.
     Adapter state and modularity: LoRA keeps the frozen base resident alongside trainable adapters, so the ratio of trainable to frozen
@@ -43,9 +38,9 @@ concept_map:
       isolation controls.
     Schema augmentation: A corpus with one static tool signature lets the policy memorize argument keys, so augmentation
       transforms the whole decision context coherently and robustness is measured on held-out schemas.
-    Packed-example isolation: Packing is only a memory layout, so block-diagonal attention, per-example label shifts,
-      and position handling must leave each packed example's logits equal to its unpacked logits, a property tested
-      rather than assumed.
+    Packed-example isolation: Packing preserves the attention boundary, label shifts, and positions of each example, so under
+      deterministic execution the selected logits and mean loss must match the unpacked results
+      within the stated tolerance.
     Closed-loop release criterion: Loss values are comparable only under identical split, serialization, mask, and
       normalization, and promotion requires closed-loop task acceptance under the serving configuration, not lower
       loss.
@@ -128,12 +123,10 @@ concept_map:
       evidence:
       - chapter: 16_fine_tuning
         concept: Three homes for behavior
-        quote: Fine-tuning changes only the proposal distribution, so stable procedure can move into weights,
-          deployment-varying contracts stay in context, and enforcement stays in the runtime.
+        quote: Fine-tuning changes the policy's proposal distribution
       - chapter: 02_foundation_model
         concept: Proposal boundary
-        quote: 'Model output is a proposal with zero ambient authority: the runtime validates, authorizes, executes,
-          and returns the observation, so a tool request is never an effect and a model claim is never an observation.'
+        quote: Model output is a proposal with no authority of its own
     - source: Loss masking
       predicate: selects response positions within
       target:
@@ -145,14 +138,11 @@ concept_map:
       evidence:
       - chapter: 16_fine_tuning
         concept: Loss masking
-        quote: Loss is placed only on selected policy-response positions while prompts, refused proposals, and
-          observations stay as attended context with zero loss, because a trajectory has two authors and only
-          one is trained.
+        quote: Loss masking keeps the refusal visible while assigning direct prediction loss only to the
+          selected responses
       - chapter: 16_fine_tuning
         concept: Delivered-prefix serialization
-        quote: 'Serialization preserves each selected response''s delivered input under a recorded tokenizer and
-          template configuration unless a reviewed transformation explicitly changes the example and
-          preserves its lineage.'
+        quote: serialization must reconstruct the exact prompt and observation history
     - source: Delivered-prefix serialization
       predicate: reconstructs context recorded in
       target:
@@ -164,14 +154,10 @@ concept_map:
       evidence:
       - chapter: 16_fine_tuning
         concept: Delivered-prefix serialization
-        quote: 'Serialization preserves each selected response''s delivered input under a recorded tokenizer and
-          template configuration unless a reviewed transformation explicitly changes the example and
-          preserves its lineage.'
+        quote: serialization must reconstruct the exact prompt and observation history
       - chapter: 10_agent_harness
         concept: Trajectory record
-        quote: Supervision needs one authoritative per-trajectory control record, written only by the harness,
-          holding contract, lifecycle state, accounting, grants, current invocations, the operation table, and
-          a live plan.
+        quote: holds write authority over the trajectory record
   learner_graph:
     schema_version: 1
     field_example:
@@ -179,7 +165,8 @@ concept_map:
       links:
         - relationship: rel.closed-loop-evaluation.compounding-error
           section: sec-vol3-fine-tuning-exposure-bias
-          quote: 'A plausible failure is that the policy repeats its previously accepted edit without first querying compatible state evidence.'
+          quote: The trained policy instead repeats the stale proposal until it exhausts its execution
+            allowance, and each retry adds another refusal to the history.
           context: 'In a closed-loop trial, repeating the stale edit triggers another rejection and uses up the remaining turns.'
     concepts:
     - id: vol3.mask
@@ -214,13 +201,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-fine-tuning-loss-masking
-        quote: In `serialization_v1`, the token array for the repair trajectory still contains the prompt,
-          the malformed proposal `e2`, the runtime refusal, the returned schema, and the check summary `e5`
-          alongside the selected responses `e3`, `e4`, and `e6`. A loader that selects every assistant token
-          trains the model on the malformed proposal `e2` alongside its correction `e4`, undoing curation,
-          while a loader that computes loss across all tokens trains the policy to predict environment replies.
-          Serialization turns the interaction into tokens; the loss mask decides which of those tokens drive
-          gradient updates.
+        quote: Serialization turns the interaction into tokens, and the loss mask decides which of those tokens
+          drive gradient updates.
     - id: vol3.field.exposure-bias.closed-loop
       source: vol3.exposure-bias
       predicate: motivates
@@ -231,7 +213,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-fine-tuning-exposure-bias
-        quote: 'Suppose a repair policy trained on this corpus is placed in a fresh bounded trial and meets a version conflict\index{Exposure bias!unseen recovery states} instead of the malformed-argument rejection recorded in `trace_r19_01_redacted_v1`. A plausible failure is that the policy repeats its previously accepted edit without first querying compatible state evidence. The runtime''s conditional-update guard then blocks the stale write, and the trial exhausts its execution allowance without completing the repair. The training corpus never included that state, so nothing in it taught a correction. While serialization and loss masking preserve the demonstrated decision problem, production deployment dictates which states the agent actually encounters. A policy trained only under teacher forcing never observes its own compounding errors during optimization. In standard text generation, an unexpected token changes only the text that follows it. In an autonomous agent, an errant action mutates the external environment and pushes the agent into states that the demonstration corpus never covered.'
+        quote: Under teacher forcing, the model sees the recorded prefix at each step, so it never has to decide
+          what to do after the repeated refusals missing from `trace_r19_01_redacted_v1`.
     - id: vol3.field.closed-loop.acceptance
       source: vol3.closed-loop
       predicate: measures deployed
@@ -242,6 +225,9 @@ concept_map:
         validation contract.
       status: draft
       evidence:
-        section: sec-vol3-fine-tuning-eval-decoupling
-        quote: 'Held-out token loss measures prediction accuracy under teacher forcing\index{Teacher forcing!limits of validation loss}, where recorded prefixes are supplied at every step, whereas closed-loop task completion runs the policy on the context history its own actions create under a fixed time and token budget.'
+        section: sec-vol3-fine-tuning-eval-protocol
+        quote: A lower matched validation loss shows better prediction of the held-out target tokens. The
+          release decision, by contrast, rests on closed-loop evidence that the exact candidate
+          meets the declared requirements for task acceptance, valid calls, changed interfaces,
+          cost, and retained skills.
     maps: []

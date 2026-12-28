@@ -11,9 +11,9 @@ const D={"hidden":128,"hidden_text":"128","input":100,"input_text":"100","recurr
 const HX=[207.49,343.14,478.78],HY=107.38,HR=19.78,YY=16.96,XY=188.77,SR=16.96;
 const plate=(x,y,w,h)=>({x,y,w,h});
 const WHX=HX.map(c=>plate(c-13.31,145.04,26.62,16.05)),WYH=HX.map(c=>plate(c-13.31,51.95,26.62,17.62));
-// W_hh plates: into h_{t-1} (from the unfold arrow), t-1 -> t, t -> t+1, and leaving h_{t+1}.
-const WHH=[plate(128.84,101.91,21.93,10.96),plate(261.80,99.36,27.03,16.05),plate(397.45,99.36,27.03,16.05),plate(505.96,101.91,21.93,10.96)];
-const INTO=[110.8,227.27,362.92];  // where the horizontal arrow into each hidden node starts
+// W_hh plates: into h_{t-1} (from earlier steps), t-1 -> t, t -> t+1, and leaving h_{t+1}.
+const WHH=[plate(151.09,101.91,21.93,10.96),plate(261.80,99.36,27.03,16.05),plate(397.45,99.36,27.03,16.05),plate(505.96,101.91,21.93,10.96)];
+const INTO=[139.67,227.27,362.92];  // where the horizontal arrow into each hidden node starts
 const WIDE='0 -2 543.78 211',NARROW='108 -2 435.78 211';
 const ORANGE='#e67817',ORANGE_DARK='#a34700',BLUE='#006395',GRAY='#5f6b73';
 const SUB=['t−1','t','t+1'],UNI=['ₜ₋₁','ₜ','ₜ₊₁'],H=UNI.map(s=>'h'+s),X=UNI.map(s=>'x'+s);
@@ -79,9 +79,9 @@ function lesson(){
   [`Training: forward step t−1 keeps ${H[0]}`,`Step t−1 adds its recurrent product (${D.recurrent_text} MACs) to the precomputed input projection, applies the activation function, and writes ${H[0]}. Training keeps it for the backward pass: ${S[5].retainedText}.`],
   [`Training: forward step t keeps ${H[0]} too`,`Step t reads ${H[0]} and writes ${H[1]}. Inference would free ${H[0]} here; BPTT keeps it, because the backward pass will need it. Retained: ${S[6].retainedText}.`],
   [`Training: forward step t+1, every state kept`,`Step t+1 writes ${H[2]}. All three states are retained: ${S[7].retainedText}, the forward-pass peak. The hidden-state work equals inference's (${S[7].totalText} MACs, output projections not counted); only the retained memory differs.`],
-  [`Backward through step t+1, free ${H[2]}`,`With a loss at every output, the gradient enters ${H[2]} from ${'y'+UNI[2]} through Wᵧₕ. The backward step uses the saved states to compute the activation derivative and the weight gradients; afterward nothing needs ${H[2]}, so it is freed. ${H[1]} stays: step t's backward has not run. Retained: ${S[8].retainedText}.`],
-  [`Backward through step t, free ${H[1]}`,`The gradient ∂L/∂h moves back through Wₕₕ, a Jacobian product that reads Wₕₕ again (backward work is not counted here), and joins the gradient from ${'y'+UNI[1]}. Step t's backward was the last reader of ${H[1]}, so it is freed. Retained: ${S[9].retainedText}.`],
-  [`Backward through step t−1, free ${H[0]}`,`The gradient reaches ${H[0]}; its backward step runs and ${H[0]} is freed. Because the weights are shared, every step's contribution was added into one gradient per matrix, not one per step. Retained: 0 values.`],
+  [`Backward through step t+1, free ${H[2]}`,`Here each output contributes to the loss. The gradient enters ${H[2]} from ${'y'+UNI[2]} through Wᵧₕ. The backward step uses the saved states to compute the activation derivative and the weight gradients; afterward nothing needs ${H[2]}, so it is freed. ${H[1]} stays: step t's backward has not run. Retained: ${S[8].retainedText}.`],
+  [`Backward through step t, free ${H[1]}`,`The gradient from the next step passes through the activation derivative and Wₕₕ. It adds to the gradient from ${'y'+UNI[1]}. Step t's backward was the last reader of ${H[1]}, so it is freed. Retained: ${S[9].retainedText}.`],
+  [`Backward through step t−1, free ${H[0]}`,`The gradient from step t joins the gradient from ${'y'+UNI[0]}. After this backward step, the runtime frees ${H[0]}. Because the weights are shared, every step's contribution was added into one gradient per matrix, not one per step. Retained: 0 values.`],
   ['Compare: O(H) versus O(T·H)',`Inference kept one state (${D.inference_peak_text} values) at every step; BPTT peaked at ${D.training_peak_text} values for the toy T = ${D.steps_drawn}. For a ${C.T_text}-step sequence, inference still keeps ${C.inference_values_text} values while BPTT keeps ${C.training_values_text}. Both run ${C.T_text} recurrent steps in order. Recomputing saved states instead trades extra work for memory.`]
  ];
  if(!Array.isArray(S)||S.length!==text.length)throw Error('RNN lesson data missing or stale');
@@ -191,7 +191,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
 
  const detailReadout=html('p','rnn-detail-readout');
  const player=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Compare streaming inference, which keeps one 128-value hidden state at a time across three steps, against BPTT training, which retains every hidden state until backpropagation.',title:'Why does training keep every state that inference frees?',
-  scope:`The figure's three drawn steps are treated as a toy complete sequence (T = ${D.steps_drawn}) entered from an initial state of zeros, with the caption's ${D.hidden_text}-wide hidden state and ${D.input_text}-wide input. Per-step MACs (${D.recurrent_text} recurrent + ${D.input_macs_text} input) come from the chapter's RNNCompute cell in MLSysIM; output projections and backward-pass work are not counted. Counts are hidden states held after each step completes, following the chapter's list h₁ … h_T; inputs and other saved tensors are not counted. During an inference update the old and new state briefly coexist. The ${D.chapter.T_text}-step comparison uses the same MLSysIM scenario. Motion is illustrative and does not encode time.`,
+  scope:`Each output contributes to the loss in this example. With a loss on the final state alone, only the last step receives a direct loss gradient. The figure's three drawn steps are treated as a toy complete sequence (T = ${D.steps_drawn}) entered from an initial state of zeros, with the caption's ${D.hidden_text}-wide hidden state and ${D.input_text}-wide input. Per-step MACs (${D.recurrent_text} recurrent + ${D.input_macs_text} input) come from the chapter's RNNCompute cell in MLSysIM; output projections and backward-pass work are not counted. Counts are hidden states held after each step completes, following the chapter's list h₁ … h_T; inputs and other saved tensors are not counted. During an inference update the old and new state briefly coexist. The ${D.chapter.T_text}-step comparison uses the same MLSysIM scenario. Motion is illustrative and does not encode time.`,
   steps,
   render(i,{stage,details}){
    committed=i;if(!mounted){stage.append(source);if(details)details.append(detailReadout,panel);mounted=true;}

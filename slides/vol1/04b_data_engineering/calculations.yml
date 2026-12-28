@@ -1,0 +1,88 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+calculations:
+  - id: corpus-scan
+    values:
+      clips: Datasets.MSWC.training_examples.m_as("count")
+      duration: Datasets.MSWC.sample_duration.m_as("s")
+      rate: Datasets.MSWC.sample_rate.m_as("Hz")
+      width: Datasets.MSWC.sample_width.m_as("B")
+      size: Scenarios.MswcCorpusStorageTiers.corpus_bytes.m_as("GB")
+      stream: Scenarios.MswcCorpusStorageTiers.read_bandwidths["object store"].m_as("GB/s")
+      local: Scenarios.MswcCorpusStorageTiers.read_bandwidths["NVMe"].m_as("GB/s")
+      remote_time: Scenarios.MswcCorpusStorageTiers.load_time("object store").m_as("s")
+      local_time: Scenarios.MswcCorpusStorageTiers.load_time("NVMe").m_as("s")
+    lines:
+      - '<clips:,> \times <duration>\ \text{s} \times <rate:,>\ \text{samples/s} \times <width>\ \text{B/sample} = <size:.1f>\ \text{GB}'
+      - '<size:.1f>\ \text{GB} / (<stream>\ \text{GB/s}) = <remote_time:,.0f>\ \text{s} \qquad <size:.1f>\ \text{GB} / (<local>\ \text{GB/s}) = <local_time:.2f>\ \text{s}'
+  - id: host-decode
+    values:
+      workers: Scenarios.ResNet50A100InputFeed.workers_per_accelerator
+      fewer: workers - 1
+      rate: Scenarios.ResNet50A100InputFeed.worker_rate.m_as("count/s")
+      cap: Scenarios.ResNet50A100InputFeed.host_decode_cap.m_as("count/s")
+      demand: Scenarios.ResNet50EightA100InputFeed.sustained_rate.m_as("count/s")
+      devices: Scenarios.ResNet50EightA100InputFeed.accelerators
+      low: fewer * rate
+      high: workers * rate
+      total: devices * demand
+      separate: devices * workers
+      pooled: Scenarios.ResNet50EightA100InputFeed.workers_pooled
+    lines:
+      - '\text{host supply} = \min(\text{workers} \times \text{worker rate}, \text{host limit})'
+      - '\text{images/s: } <fewer> \times <rate> = <low:,> < <demand:,> \le <high:,> = <workers> \times <rate>'
+      - '<devices> \times <demand:,> = <total:,> > <cap:,> \qquad \text{separate: } <devices> \times <workers> = <separate> \qquad \text{shared: } \lceil <total:,> / <rate> \rceil = <pooled>'
+  - id: profiler-residual
+    values:
+      default_step: {given: 132827, source: "PyTorch Profiler With TensorBoard, tutorials commit 45a5b17, default Execution Summary, Average Step Time in us"}
+      default_wait: {given: 77528, source: "PyTorch Profiler With TensorBoard, tutorials commit 45a5b17, default Execution Summary, DataLoader in us"}
+      four_step: {given: 76170, source: "PyTorch Profiler With TensorBoard, tutorials commit 45a5b17, num_workers=4, Average Step Time in us, images/make_figs.py profiler_bars"}
+      four_wait: {given: 768, source: "PyTorch Profiler With TensorBoard, tutorials commit 45a5b17, num_workers=4, DataLoader in us, images/make_figs.py profiler_bars"}
+      scale: (1 * millisecond).m_as("microsecond")
+      step_before: default_step / scale
+      wait_before: default_wait / scale
+      step_after: four_step / scale
+      wait_after: four_wait / scale
+      change: (step_after - wait_after) - (step_before - wait_before)
+    lines:
+      - '\text{change} = ((<step_after:.3f> - <wait_after:.3f>) - (<step_before:.3f> - <wait_before:.3f>))\ \text{ms} = <change:.3f>\ \text{ms}'
+  - id: payment-column
+    values:
+      size: {given: 143379, source: "NYC TLC January 2024 yellow taxi, row group 0, payment_type, total_compressed_size in bytes, images/data/nyc_taxi_2024-01_parquet_session.txt:13"}
+      rows: {given: 1048576, source: "NYC TLC January 2024 yellow taxi, row group 0, num_rows, images/data/nyc_taxi_2024-01_parquet_session.txt:14"}
+      bits: BITS_PER_BYTE
+      raw: BYTES_INT64.m_as("B") * bits
+      stored: size * bits / rows
+      factor: raw / stored
+    lines:
+      - '<size:,>\ \text{B} \times <bits>\ \text{bits/B} / <rows:,>\ \text{rows} \approx <stored:.3f>\ \text{bits/row} \quad <raw> / <stored:.3f> \approx <factor:.1f>'
+  - id: codec-time
+    values:
+      epochs: Scenarios.GzipVersusSnappyEpochs.epochs
+      size: Scenarios.GzipVersusSnappyEpochs.epoch_bytes.m_as("MB")
+      gzip: Scenarios.GzipVersusSnappyEpochs.decode_rates["gzip"].m_as("MB/s")
+      snappy: Scenarios.GzipVersusSnappyEpochs.decode_rates["Snappy"].m_as("MB/s")
+      saved: Scenarios.GzipVersusSnappyEpochs.run_time_saved("gzip", "Snappy").m_as("h")
+    lines:
+      - '\text{CPU time saved} = \text{epochs} \times \text{output size} \times (1 / \text{gzip rate} - 1 / \text{Snappy rate})'
+      - '<epochs> \times <size:,.0f>\ \text{MB} \times (1 / <gzip> - 1 / <snappy>)\ \text{s/MB} \approx <saved:.1f>\ \text{h}'
+  - id: psi-bins
+    values:
+      training: {given: 0.20, source: "Training quintiles in images/make_figs.py, psi_bins, base"}
+      quiet: {given: 0.30, source: "Recent quietest bin in images/make_figs.py, psi_bins, rec"}
+      loud: {given: 0.10, source: "Recent loudest bin in images/make_figs.py, psi_bins, rec"}
+      first_term: mlsysim.physics.statistics.calc_population_stability_index([training], [quiet])
+      last_term: mlsysim.physics.statistics.calc_population_stability_index([training], [loud])
+    lines:
+      - '(<quiet:.2f> - <training:.2f>) \ln(<quiet:.2f> / <training:.2f>) \approx <first_term:.3f> \quad (<loud:.2f> - <training:.2f>) \ln(<loud:.2f> / <training:.2f>) \approx <last_term:.3f>'
+  - id: loudness-gap
+    values:
+      small: {given: 0.3, source: "Illustrative loudness comparison table, 04b_data_engineering.tex, smaller shift in dB"}
+      large: {given: 1.2, source: "Illustrative loudness comparison table, 04b_data_engineering.tex, larger shift in dB"}
+      spread: {given: 6, source: "Assumed common standard deviation in dB, inferred from the normal CDFs in images/make_figs.py, train and recent"}
+      span: 2 * spread
+      small_gap: mlsysim.physics.statistics.calc_ks_normal_location_shift(small / spread)
+      large_gap: mlsysim.physics.statistics.calc_ks_normal_location_shift(large / spread)
+      small_cdf: (1 + small_gap) / 2
+      large_cdf: (1 + large_gap) / 2
+    lines:
+      - '2\Phi(<small> / <span>) - 1 \approx 2 \times <small_cdf:.5f> - 1 \approx <small_gap:.3f> \quad 2\Phi(<large> / <span>) - 1 \approx 2 \times <large_cdf:.5f> - 1 \approx <large_gap:.3f>'

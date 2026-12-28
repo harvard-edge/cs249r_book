@@ -150,7 +150,7 @@ def kitti_overlay():
     cb = fig.colorbar(sc, cax=cax)
     cb.set_ticks([0, 10, 20, 30, 40])
     cb.ax.tick_params(labelsize=10)
-    cb.set_label('lidar range (m)', fontsize=10)
+    cb.set_label('camera depth (m)', fontsize=10)
     save(fig, 'kitti_overlay')
 
 def guard():
@@ -199,7 +199,7 @@ def capture(step):
         ax.text(26.6 - 0.4, 0.25, 'arrival stamp: 26.6 ms late\n= 39.9 mm', color=C['veto'], fontsize=10.5, fontweight='bold', ha='right', va='center')
     if step >= 3:
         ax.axvline(-16.0 / 2, color=C['amber'], lw=2, ls='--')
-        ax.text(-16.0 / 2 - 0.6, 1.1, 'trigger edge:\n8 ms early = 12 mm', color=C['amber'], fontsize=10, fontweight='bold', ha='right', va='center')
+        ax.text(-16.0 / 2 - 0.6, 1.1, 'corrected start:\n8 ms early = 12 mm', color=C['amber'], fontsize=10, fontweight='bold', ha='right', va='center')
     top = ax.secondary_xaxis('top', functions=(lambda t: t * 1.5, lambda d: d / 1.5))
     top.set_xticks([-36, -24, -12, 0, 12, 24, 36, 48])
     top.set_xlabel('base travel at 1.5 m/s (mm)', fontsize=10)
@@ -226,10 +226,10 @@ def kitti_strip():
     ax.text(2, 1.85, 'lidar sweep', fontsize=10, color=C['sense'], va='center', fontweight='bold')
     ax.axvline(vf, color=C['permit'], lw=2)
     ax.text(vf - 1.5, 1.32, 'faces forward:\ntriggers cameras', fontsize=10, color=C['permit'], ha='right', va='center', fontweight='bold')
-    for c, y, col in [('image_02', 0.85, C['propose']), ('image_03', 0.85, C['propose']), ('image_00', 0.3, C['neutral']), ('image_01', 0.3, C['neutral'])]:
+    for c, y, col in [('image_02', 0.85, C['propose']), ('image_00', 0.3, C['neutral'])]:
         ax.plot([cams[c]], [y], 'o', ms=7, color=col, mec='white', mew=1)
-    ax.text(cams['image_02'] + 4.5, 0.85, f"color stamps +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
-    ax.text(cams['image_00'] + 4.5, 0.3, f"gray stamps +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
+    ax.text(cams['image_02'] + 4.5, 0.85, f"image_02 +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
+    ax.text(cams['image_00'] + 4.5, 0.3, f"image_00 +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
     save(fig, 'kitti_strip')
 
 def capture_ring(step):
@@ -266,7 +266,7 @@ def lidarage():
     fig, ax = plt.subplots(figsize=cm(14.6, 4.2))
     fig.subplots_adjust(0.22, 0.25, 0.97, 0.88)
     parts = [('sweep', C['sense'], 'white'), ('sensor latency', C['amber'], 'white'), ('clock bound', C['slate'], 'white')]
-    rows_ = [(1, 'Forward sector\nonly', (8.5, 10.0, 1.0)), (0, 'Full sweep', (50.0, 10.0, 1.0))]
+    rows_ = [(1, 'Fresh sector\nsingle beam', (8.5, 10.0, 1.0)), (0, 'Full sweep', (50.0, 10.0, 1.0))]
     for y, name, vals in rows_:
         left = 0.0
         for (_, col, tc), v in zip(parts, vals):
@@ -335,7 +335,7 @@ def frames():
 def errbars():
     fig, ax = plt.subplots(figsize=cm(14.6, 4.6))
     fig.subplots_adjust(0.27, 0.22, 0.97, 0.88)
-    bars = [('1° mount error at 15 m', 'd_deg_far'), ('Age at dispatch', 'd_age'), ('Stamped on arrival', 'd_arrival'), ('Row-by-row readout', 'd_skew'), ('Stamped at trigger', 'd_trigger')][::-1]
+    bars = [('1° mount error at 15 m', 'd_deg_far'), ('Age at dispatch', 'd_age'), ('Stamped on arrival', 'd_arrival'), ('Row-by-row readout', 'd_skew'), ('Corrected exposure start', 'd_trigger')][::-1]
     labs = [n for n, _ in bars]
     keys = [k for _, k in bars]
     raw = {'d_deg_far': 261.7993878, 'd_age': 77.4, 'd_arrival': 39.9, 'd_skew': 24.9, 'd_trigger': 12.0}
@@ -485,8 +485,8 @@ def stereo(step):
     ax.plot([1.1], [3.78125], 'o', color=C['propose'], ms=7)
     ax.text(0.4, 205, 'rack end (1.10 m): 3.8 mm', fontsize=10, color=C['propose'])
     if step >= 2:
-        ax.axhspan(5.0, 30.0, color=C['sense_l'], lw=0)
-        ax.text(9.9, 15, 'OS1 lidar, datasheet 1σ', color=C['sense'], fontsize=9.5, ha='right', va='center', fontweight='bold')
+        ax.axhspan(5.0, 30.0, xmin=0.1, color=C['sense_l'], lw=0)
+        ax.text(9.9, 15, 'OS1 1σ, 1,024 × 10 Hz', color=C['sense'], fontsize=9.5, ha='right', va='center', fontweight='bold')
     ax.axhline(50.0, color=C['slate'], lw=1.4, ls=':')
     ax.axhline(150.0, color=C['veto'], lw=1.6, ls='--')
     ax.text(9.9, 50.0 + 6, '50 mm localization', fontsize=10, color=C['slate'], ha='right')
@@ -528,7 +528,7 @@ def inset(step):
     ax.text(est + 6, 1.02, r'$C_{\mathrm{inset}}$', fontsize=10.5, color=C['permit'], va='bottom', fontweight='bold')
     if step >= 2:
         ax.annotate('', (est, 0.86), (c_safe, 0.86), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.4))
-        ax.text(c_safe - 6, 0.8, 'covers 99%\nof errors', ha='right', va='top', fontsize=10)
+        ax.text(c_safe - 6, 0.8, 'p99 spatial\nerror norm', ha='right', va='top', fontsize=10)
     ax.set_xlim(-30, 420)
     ax.set_ylim(0, 1.18)
     ax.set_yticks([])

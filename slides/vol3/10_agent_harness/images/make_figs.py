@@ -192,8 +192,8 @@ def turn():
         if k >= 2:
             s.num(465, 90 + dy, 2)
             s.rect(465, 184 + dy, 295 if k >= 4 else 160 if k == 2 else 295, 24, 'tool', rx=4)
-            s.text(475, 234 + dy, 'reserve, register,', 20, ROLE['tool'][2], anchor='start')
-            s.text(475, 258 + dy, 'then send the test', 20, ROLE['tool'][2], anchor='start')
+            s.text(475, 229 + dy, 'reserve, register,', 20, ROLE['tool'][2], anchor='start')
+            s.text(475, 251 + dy, 'then send the test', 20, ROLE['tool'][2], anchor='start')
         if k >= 3:
             s.num(610, 290 + dy, 3, RED)
             s.text(600, 320 + dy, 'pause: stop admitting,', 20, ROLE['fault'][2], anchor='end')
@@ -326,12 +326,12 @@ def escrow():
         s.text(10, 28, '(a) What the reviewer approves', 22, INK, anchor='start', weight='bold')
         s.rect(10, 42, 880, 54, 'tool', rx=6)
         s.text(24, 77, 'submit_review(r18 patch, named checks)', 22, ROLE['tool'][2], anchor='start', mono=True)
-        for i, (a, b) in enumerate((('destination', 'internal'), ('evidence', 'named checks'), ('precondition', 'base version'), ('expiry', 'deadline'))):
-            x = 10 + i * 220
-            s.rect(x, 96, 220, 66, 'white', rx=0, sw=1.5)
+        for i, (a, b) in enumerate((('destination', 'internal'), ('evidence', 'named checks'), ('precondition', 'base version'), ('expiry', 'deadline'), ('trajectory', 'requesting task'))):
+            x = 10 + i * 176
+            s.rect(x, 96, 176, 66, 'white', rx=0, sw=1.5)
             s.text(x + 14, 124, a, 21, INK, anchor='start', weight='bold')
             s.text(x + 14, 150, b, 20, GRAY, anchor='start')
-            s.line(x + 110, 162, x + 110, 180, VIOLET, 2)
+            s.line(x + 88, 162, x + 88, 180, VIOLET, 2)
         s.rect(10, 180, 880, 40, 'sys', rx=6)
         s.text(450, 207, 'approval digest binds the proposal and every field', 21, ROLE['sys'][2], weight='bold')
         s.line(10, 238, 890, 238, '#cbd5e1', 2, dash=True)

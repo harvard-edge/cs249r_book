@@ -10,6 +10,8 @@ Quarto configurations for every volume and output format.
 | `_quarto-pdf-vol<N>-copyedit.yml` | PDF variants used for publisher copyedit rounds (Volumes I and II) |
 | `shared/` | Fragments the per-volume configurations include (see [`shared/README.md`](shared/README.md)) |
 | [`binder/`](binder/README.md) | Book-owned Binder project manifest (`binder.yaml`), editorial rules (`rules/`), and ratchet baselines (`baselines/`) |
+| `contract-template.yml` | What every chapter and section contract holds, with the guidelines for writing one ([guide](../../docs/CONTRACT_BLOCKS.md)) |
+| `volume-questions.yml` | The question each volume answers, and its answer |
 | `taxonomy-scope.yml` | Per-volume engineering questions and concept selection scope from `taxonomy/taxonomy.yml` |
 | `.lycheeignore` | Book-specific external link-check exclusion patterns used by CI Lychee scans |
 

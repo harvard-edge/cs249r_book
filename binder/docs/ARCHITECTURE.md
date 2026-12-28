@@ -60,7 +60,7 @@ binder/
 | `bib` | `binder/cli/commands/bib.py`, `binder/cli/core/bib_gateway.py`, `binder/cli/core/bib_mechanical.py` | Bibliography mechanical fixes, normalization, sync, cleanup, and metadata updates. |
 | `notation`, `headings` | `binder/cli/commands/notation.py`, `binder/cli/commands/headings.py` | Symbol/notation registry queries and headline-case audits/repairs. |
 | `layout`, `render`, `audit` | `binder/cli/commands/layout.py`, `layout_chapter.py`, `binder/cli/layout/`, `render.py`, `audit.py` | PDF layout diagnostics, mapped chapter proofs, derived plot galleries, and ledgered verification audits. |
-| `info`, `release` | `binder/cli/commands/info.py`, `binder/cli/commands/release.py` | Read-only book inventories and release readiness verification. |
+| `info`, `release` | `binder/cli/commands/info.py`, `binder/cli/commands/release.py` | Read-only book inventories and release readiness verification. `info contracts` prints what [`binder/topics/contracts/`](../topics/contracts/README.md) reads from the chapters. |
 | `clean`, `reset`, `switch`, `setup`, `doctor`, `list`, `status` | `binder/cli/commands/clean.py`, `reset.py`, `doctor.py`, `maintenance.py`, `binder/cli/main.py` | Workspace hygiene, generated YAML recovery, environment setup, and chapter discovery. |
 
 > [!NOTE]

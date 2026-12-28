@@ -116,7 +116,7 @@ for k in (1, 2, 3):
     tag(ax, 'Mechanism only (Benchmarking, §12.3.4)', (0.0, -0.36))
     sp.save(fig, out / f'loop_step{k}.svg')
 
-# 3-step Asynchronous Accelerator Timing (matching vol1:fig-benchmark-async-timing, §12.2.4)
+# 3-step Asynchronous Accelerator Timing (matching vol1:fig-benchmark-async-timing, §12.3.4)
 import html as _html
 def async_timing_svg(step):
     FONT = 'font-family="Helvetica, Arial, sans-serif"'
@@ -389,8 +389,8 @@ ax.plot([RIDGE, RIDGE], [1e-4, 1.0], color=C['neutral'], lw=1, ls='--')
 ax.text(25, 2.2e-3, 'Memory bound', color=C['memory'], fontsize=12, fontweight='bold', ha='center')
 ax.text(5400, 2.2e-3, 'Compute bound', color=C['compute'], fontsize=12, fontweight='bold', ha='center')
 ax.text(430, 0.02, 'ridge: 295', color=C['neutral'], fontsize=11)
-ax.plot([3000.0], [1.0], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5)
-ax.annotate('ResNet-50', (3000.0, 1.0), xytext=(0, -22), textcoords='offset points', ha='center', fontsize=12, fontweight='bold', color=C['compute'])
+ax.plot([563.1], [1.0], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5)
+ax.annotate('ResNet-50 stage-3\n3×3 FP16, batch 32', (563.1, 1.0), xytext=(6, -38), textcoords='offset points', ha='left', fontsize=12, fontweight='bold', color=C['compute'])
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_xlim(X0, X1)

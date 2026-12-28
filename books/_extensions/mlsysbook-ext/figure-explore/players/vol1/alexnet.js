@@ -124,16 +124,16 @@
         stages: ['conv2'],
         tokenStage: 'conv2',
         commMode: 'intra-gpu',
-        commTag: 'Intra-GPU stream only · 0 B cross-GPU traffic',
+        commTag: 'Each GPU reads its own Conv1 output',
         cumFlopsPct: 45.5,
         cumParamsPct: 0.6,
         stageFlops: '447.9 MFLOPs (30.9%)',
         stageParams: '0.307M params (0.5%)',
         focus: [184, 34, 124, 326],
-        badge: { x: 246, y: 194, text: 'Intra-GPU · 0 B PCIe exchange', tone: 'flow' }
+        badge: { x: 246, y: 194, text: 'Conv2 · local inputs', tone: 'flow' }
       },
       {
-        stageLabel: 'Conv3 (PCIe sync)',
+        stageLabel: 'Conv3 (shared inputs)',
         stages: ['conv3'],
         tokenStage: 'conv3',
         commMode: 'cross-conv3',
@@ -143,7 +143,7 @@
         stageFlops: '299.0 MFLOPs (20.6%)',
         stageParams: '0.885M params (1.5%)',
         focus: [272, 74, 160, 274],
-        badge: { x: 368, y: 212, text: 'Cross-GPU sync · 256 → 384 filters', tone: 'coupling' }
+        badge: { x: 368, y: 212, text: '256 channels → 384 filters', tone: 'coupling' }
       },
       {
         stageLabel: 'Conv4–5 (intra-GPU)',
@@ -163,7 +163,7 @@
         stages: ['conv1', 'conv2', 'conv3', 'conv4', 'conv5'],
         tokenStage: 'conv5',
         commMode: 'conv-summary',
-        commTag: 'Conv1–5 summary · compute-bound spatial extraction',
+        commTag: 'Conv1–5 · spatial reuse',
         cumFlopsPct: 91.9,
         cumParamsPct: 3.8,
         stageFlops: '1.332 GFLOPs (91.9%)',
@@ -176,13 +176,13 @@
         stages: ['fc6', 'fc7'],
         tokenStage: 'fc7',
         commMode: 'cross-fc',
-        commTag: 'All-to-all dense crossover · memory-capacity bottleneck',
+        commTag: 'Fully connected layers · most parameters',
         cumFlopsPct: 99.4,
         cumParamsPct: 93.3,
         stageFlops: '109.1 MFLOPs (7.5%)',
         stageParams: '54.53M params (89.5%)',
         focus: [612, 56, 132, 314],
-        badge: { x: 640, y: 28, text: 'FC6–7: 89.5% of weights · 7.5% of FLOPs', tone: 'memory' }
+        badge: { x: 640, y: 20, text: 'FC6–7: 89.5% of weights · 7.5% of FLOPs', tone: 'memory' }
       },
       {
         stageLabel: 'FC6–8 (1,000 classes)',
@@ -195,7 +195,7 @@
         stageFlops: '1.449 GFLOPs total',
         stageParams: '60.97M params total',
         focus: [40, 14, 730, 368],
-        badge: { x: 630, y: 28, text: 'FC6–8: 96.2% of parameters · 1,000 classes', tone: 'memory' }
+        badge: { x: 630, y: 20, text: 'FC6–8: 96.2% of parameters · 1,000 classes', tone: 'memory' }
       }
     ];
 
@@ -204,12 +204,12 @@
         {
           label: 'Split input across 2 GPU streams',
           description:
-            'Both 3 GB GTX 580 GPUs read the 224×224×3 input image and run Conv1 (11×11, stride 4, 48 filters per GPU = 96 total at 55×55), spending 210.8 MFLOPs (14.6% of compute) in 0.035M parameters.'
+            'Both 3 GB GTX 580 GPUs read the 224×224×3 input image and run Conv1 (11×11, stride 4, two pixels of padding per side, 48 filters per GPU = 96 total at 55×55), spending 210.8 MFLOPs (14.6% of compute) in 0.035M parameters.'
         },
         {
           label: 'Run Conv2 locally on each GPU',
           description:
-            'Each 5×5 filter in Conv2 (128 filters per GPU = 256 total, max-pooled to 27×27) reads only its own stream of 48 channels, keeping 447.9 MFLOPs (30.9% of compute) inside each GPU with 0 B of cross-GPU exchange.'
+            'Each 5×5 filter in Conv2 (128 filters per GPU = 256 total, max-pooled to 27×27) reads only its own stream of 48 channels, so the two GPUs perform 447.9 MFLOPs in all (30.9% of the forward pass) without exchanging Conv2 inputs.'
         },
         {
           label: 'Cross the PCIe barrier at Conv3',
@@ -234,7 +234,7 @@
         {
           label: 'Converge to 1,000 classes (96.2% dense weights)',
           description:
-            'FC8 merges both streams into 1,000 class scores (4.10M parameters), so FC6–8 account for 96.2% of the 60.97M parameters in 8.1% of FLOPs—co-designing compute and memory across 2 GPUs to reach 15.3% top-5 test error.'
+            'FC8 combines both streams into 1,000 class scores. The 15.3% top-5 test error came from averaging the predictions of seven separately trained networks.'
         }
       ],
       flops: [
@@ -278,7 +278,7 @@
         {
           label: 'Store 0.1% of weights in Conv1 (0.035M)',
           description:
-            'Sharing 96 11×11×3 kernels across every spatial site requires only 34,944 parameters (0.035M, 0.1% of the 60.97M total) split across the 2 3 GB GTX 580 GPUs.'
+            'The 96 kernels of size 11×11×3 and their biases require 34,944 parameters (0.035M, 0.1% of the 60.97M total) split across two GTX 580 GPUs.'
         },
         {
           label: 'Hold cumulative weights at 0.6% in Conv2',
@@ -303,7 +303,7 @@
         {
           label: 'Concentrate 89.5% of weights in FC6–7 (54.53M)',
           description:
-            'Flattening 6×6×256 = 9,216 features into 4,096 dense units (2,048 per GPU) creates 37.75M weights in FC6 and 16.78M in FC7 (54.53M = 89.5% of parameters, forcing the 2-GPU memory split).'
+            'Flattening 6×6×256 = 9,216 features into 4,096 dense units (2,048 per GPU) creates 37.75M weights in FC6 and 16.78M in FC7 (54.53M in all, or 89.5% of parameters). The weights fit on one card. Training also stores intermediate results and state for updating the weights.'
         },
         {
           label: 'Total 60.97M weights (96.2% in FC6–8)',
@@ -536,7 +536,7 @@
       intro:
         'Trace the 2 GPU streams from convolutional layers holding 91.9% of FLOPs to dense layers holding 96.2% of parameters.',
       scope:
-        'Layer-by-layer accounting for the dual-stream AlexNet diagram (224×224×3 input, 60.97M parameters across 5 convolutional and 3 dense layers, 1.449 GFLOPs per forward pass at 2 FLOPs/MAC; rounded to 60M parameters and 1.5 GFLOPs in mlsysim Models.Vision.AlexNet). Stream placement distinguishes intra-GPU layers (Conv2, Conv4, Conv5) from cross-GPU synchronization layers (Conv3, FC6–8).',
+        'Parameter counts include biases. The two streams process one 224×224×3 image. The five convolutional and three dense layers have 60.97M parameters and require 1.449 GFLOPs per forward pass, counting only multiply-accumulates at 2 FLOPs/MAC. MLSysIM uses 60M parameters and 1.5 GFLOPs. Stream placement distinguishes intra-GPU layers (Conv2, Conv4, Conv5) from cross-GPU synchronization layers (Conv3, FC6–8).',
       viewControls,
       steps,
       render(i, { stage, details }) {

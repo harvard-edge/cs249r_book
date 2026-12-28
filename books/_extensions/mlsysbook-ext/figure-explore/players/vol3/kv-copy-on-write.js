@@ -27,6 +27,7 @@
     if (aTable.map(n => n.textContent).join(',') !== '3,7,9') throw Error('Paged-KV prefix changed');
     const bCaption = at(texts, {x: 20, y: 578});
     const privateSlots = [532, 556, 580, 604].map(x => at(rects, {x, y: 492, width: 24}));
+    const unwrittenFill = privateSlots[3].getAttribute('fill');
     const privateValues = [544, 568, 592].map(x => at(texts, {x, y: 509.5}));
     const privateOutline = at(rects, {x: 532, y: 492, width: 96});
     const privateLabel = at(texts, {x: 524, y: 510});
@@ -105,7 +106,12 @@
       bRefs.forEach(n => {n.setAttribute('opacity', m.b ? 1 : 0.25); n.setAttribute('stroke-dasharray', m.b ? '' : '3,2');});
       bRefs[2].setAttribute('d', i >= 8 ? 'M580,552 V518' : 'M580,552 H656 V445 H628');
       bRefs[2].dataset.destination = i >= 8 ? '14' : '9';
-      privateSlots.forEach((n, j) => {n.setAttribute('fill', m.private[j] === null ? '#ffffff' : j === 2 ? '#16a34a' : '#dcfce7'); n.setAttribute('stroke', m.allocated ? '#16a34a' : '#cbd5e1'); n.dataset.kvPosition = m.private[j] === null ? '' : String(m.private[j]);});
+      privateSlots.forEach((n, j) => {
+        const empty = m.private[j] === null;
+        n.setAttribute('fill', empty ? (m.allocated ? unwrittenFill : '#ffffff') : j === 2 ? '#16a34a' : '#dcfce7');
+        n.setAttribute('stroke', m.allocated ? '#16a34a' : '#64748b');
+        n.dataset.kvPosition = empty ? '' : String(m.private[j]);
+      });
       privateValues.forEach((n, j) => {n.textContent = m.private[j] === null ? '' : String(m.private[j]);});
       privateOutline.setAttribute('stroke', m.allocated ? '#16a34a' : '#94a3b8'); privateOutline.setAttribute('stroke-dasharray', m.allocated ? '' : '3,2');
       privateLabel.textContent = m.allocated ? 'block 14' : 'block 14 · free';
@@ -127,7 +133,7 @@
       frameStep();
       if (!details.querySelector('.okv-scope-note')) {
         const p = document.createElement('p'); p.className = 'okv-scope-note';
-        p.textContent = 'Digits inside green cells label the token positions whose KV records are initialized; they are not scalar key or value contents. Table numbers are physical block IDs. Green-outlined empty cells are allocated but unwritten; gray dashed block 14 is free before reservation. Purple moving labels carry table metadata; green labels carry KV records. Reference counts here count A/B tables, not outstanding device operations. The example assumes no concurrent consumers or eviction.';
+        p.textContent = 'Digits inside green cells label the token positions whose KV records are initialized; they are not scalar key or value contents. Table numbers are physical block IDs. A short dash marks an allocated but unwritten slot. Hatching marks blocks held by other requests. Block 14 has a dashed outline while it is free. Purple moving labels carry table metadata; green labels carry KV records. Reference counts here count A/B tables, not outstanding device operations. The example assumes no concurrent consumers or eviction.';
         details.append(p);
       }
     }

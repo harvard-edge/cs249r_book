@@ -28,33 +28,33 @@ concept_map:
       live tensors, reserved but unused blocks, or fragmentation, and only the allocator's own statistics tell them apart.
     Operator-surface decomposition: A compiler backend can implement eager operators directly or decompose them into combinations of
       a smaller set of primitives to support more models with fewer device-specific implementations.
-    Three framework problems: 'Every framework must solve execution, differentiation, and hardware abstraction, with the
-      architecture fixing forward work, execution shaping dispatch overhead, differentiation adding
-      arithmetic and memory traffic, and abstraction shaping hardware efficiency.'
-    Eager, graph, and JIT execution: 'Eager execution exposes intermediate values to ordinary debugging, static graphs enable
-      whole-program optimization through graph-level control flow, and guarded JIT capture can fall back
-      to eager execution at graph breaks or reject unsupported code.'
-    Dispatch overhead law: Each eagerly dispatched operation pays a fixed host cost of microseconds, so a workload
-      of many small kernels is overhead-bound when total dispatch time exceeds device time, while large GEMM-dominated
-      layers are device-bound; compilation, fusion, larger batches, and graph replay are the levers.
-    Kernel fusion: Most elementwise and normalization operators are memory-bound, so fusing a chain of k of them
-      into one kernel cuts idealized traffic from 2kNb to 2Nb and removes k-1 launches, but a compiler fuses only
-      what it sees together and fusion cannot drop values a backward rule must read.
+    Three framework problems: Execution strategy bears most directly on the fixed overhead, while
+      differentiation adds work and memory traffic and kernel choice affects
+      hardware efficiency.
+    Eager, graph, and JIT execution: Eager execution exposes each result, while a compiler can optimize a
+      captured graph for a particular input and the runtime checks
+      such assumptions about shapes, data types, layouts, and control
+      flow before reusing the code.
+    Dispatch overhead law: In eager execution, each separate Python call also incurs dispatch latency, so
+      many small kernels can leave the device waiting for the host.
+    Kernel fusion: Kernel fusion combines a chain of operations into a single kernel to avoid intermediate
+      HBM traffic and repeated launches, but backward rules can still require saved or
+      recomputed values.
     Reverse-mode autodiff: Reverse mode propagates adjoints as vector-Jacobian products from a scalar loss and yields
       every gradient in one backward sweep at a small constant multiple of forward cost, never materializing a Jacobian,
       at the price of a recorded graph and retained forward values.
     Saved forward state: Backward rules determine which forward values to keep or recompute, and under full retention the
       saved activation footprint grows with batch size and depth, peaks as backpropagation begins, and
       falls as the graph releases each value after its last use.
-    Compilation breakeven: Compiling pays only when production executions amortize compile time, with breakeven
-      at compile time divided by the per-run saving, so prototyping loops stay eager and long training or serving
-      runs compile.
+    Compilation breakeven: Compilation pays when the time saved on repeated executions exceeds all
+      compilation costs, and a single compilation breaks even at its cost
+      divided by the saving per run only when the compiled run is faster.
     Tensor metadata and placement: 'Tensor shape, dtype, strides, and device guide kernel selection, while framework-specific placement
       rules, pinned memory, and stream overlap determine whether cross-device transfers delay
       computation.'
-    Framework abstraction ladder: Frameworks accreted bottom-up from BLAS kernels through array libraries and autodiff
-      frameworks to graph compilers, each layer automating what the one below left to the programmer and hiding
-      shape, dtype, device, and unit assumptions that must be checked at boundaries.
+    Framework abstraction ladder: Tuned kernels, array libraries, automatic differentiation, and graph
+      compilers take over loop tuning, allocation, differentiation, and fusion, but the programmer
+      must still check what the data mean.
     Module abstraction: A module tree provides automatic parameter discovery, a train/eval mode flag propagated
       from the root, and hierarchical serialization through dotted state-dict keys, so one object can be optimized,
       saved, frozen, and inspected.
@@ -161,21 +161,18 @@ concept_map:
     - TensorFlow Lite (LiteRT) and ExecuTorch
     - TensorFlow Lite Micro
   formulas:
-    - \text{Compilation Benefit} = \frac{N_{\text{prod}} \cdot (T_{\text{eager}} - T_{\text{compiled}})}{T_{\text{compile}}
-      + N_{\text{dev}} \cdot T_{\text{compile}}}
-    - N_{\text{breakeven}} = \frac{T_{\text{compile}}}{T_{\text{eager}} - T_{\text{compiled}}}
-    - \text{Overhead Ratio} = \frac{N_{\text{ops}} \cdot t_{\text{dispatch}}}{T_{\text{compute}} + T_{\text{memory}}}
-    - \text{Tensor footprint} = \prod_i \text{shape}_i \times \text{dtype bytes}
-    - \text{Eager} \xrightarrow{\text{capture}} \text{Graph JIT} \xrightarrow{\text{export}} \text{AOT Runtime} \xrightarrow{\text{specialize}} \text{Hardware}
-    - \text{Activations} \approx \text{Batch} \times \text{Layers} \times \text{Sequence} \times \text{Hidden} \times \text{Saved Tensors per Layer} \times \text{Bytes per Element}
-    - 1. Compute \frac{\partial z}{\partial z} = 1 (seed gradient)
-    - 2. Call AddBackward0.backward() \rightarrow \frac{\partial z}{\partial v} = 1
-    - 3. Call MulBackward0.backward() \rightarrow \frac{\partial z}{\partial x} = 2
-    - 'N_{\text{prod}} = number of production executions (dimensionless count: inference requests, training steps)'
-    - N_{\text{dev}} = number of development iterations requiring recompilation (dimensionless count)
-    - T_{\text{eager}} = time per execution in eager mode (seconds)
-    - T_{\text{compiled}} = time per execution in compiled mode (seconds)
-    - T_{\text{compile}} = one-time compilation cost (seconds)
+    - \text{Eager} \xrightarrow{\text{capture}} \text{Graph JIT} \xrightarrow{\text{export}} \text{AOT
+      Runtime} \xrightarrow{\text{specialize}} \text{Hardware}
+    - \text{Compilation Benefit} = \frac{\ProductionExecutionCount\cdot (\EagerExecutionTime-
+      \CompiledExecutionTime)}{\CompilationTime+ \DevelopmentIterationCount\cdot \CompilationTime}
+    - \CompilationBreakevenCount= \frac{\CompilationTime}{\EagerExecutionTime- \CompiledExecutionTime}
+    - \text{Overhead Ratio} = \frac{\DispatchedOperationCount\cdot
+      \OperationDispatchOverhead}{\IronLawComputeTime + \IronLawMemoryTime}
+    - \ActivationMemory \approx \BatchSize \times \LayerCount \times \SequenceLength \times
+      \HiddenDimension \times \LayerSavedTensorCount\times \ElementStorageSize
+    - 'Dense tensor storage: the product of the shape dimensions times the element size in bytes.'
+    - For a scalar loss, reverse mode starts with a unit adjoint at the loss and propagates adjoints back
+      to all parameters.
   methodologies:
     - Compare eager, static, and hybrid execution models by workload phase
     - Use compilation when production savings exceed compilation overhead
@@ -215,14 +212,10 @@ concept_map:
       evidence:
       - chapter: 07_frameworks
         concept: Three framework problems
-        quote: 'Every framework must solve execution, differentiation, and hardware abstraction, with the
-          architecture fixing forward work, execution shaping dispatch overhead, differentiation adding
-          arithmetic and memory traffic, and abstraction shaping hardware efficiency.'
+        quote: Execution strategy bears most directly on the fixed overhead
       - chapter: 07_frameworks
         concept: Eager, graph, and JIT execution
-        quote: 'Eager execution exposes intermediate values to ordinary debugging, static graphs enable
-          whole-program optimization through graph-level control flow, and guarded JIT capture can fall back
-          to eager execution at graph breaks or reject unsupported code.'
+        quote: the runtime checks such assumptions about shapes, data types, layouts, and control flow
     - source: Eager, graph, and JIT execution
       predicate: determines compiler visibility for
       target:
@@ -234,14 +227,10 @@ concept_map:
       evidence:
       - chapter: 07_frameworks
         concept: Eager, graph, and JIT execution
-        quote: 'Eager execution exposes intermediate values to ordinary debugging, static graphs enable
-          whole-program optimization through graph-level control flow, and guarded JIT capture can fall back
-          to eager execution at graph breaks or reject unsupported code.'
+        quote: the runtime checks such assumptions about shapes, data types, layouts, and control flow
       - chapter: 07_frameworks
         concept: Kernel fusion
-        quote: Most elementwise and normalization operators are memory-bound, so fusing a chain of k of them
-          into one kernel cuts idealized traffic from 2kNb to 2Nb and removes k-1 launches, but a compiler fuses
-          only what it sees together and fusion cannot drop values a backward rule must read.
+        quote: combines a chain of operations into a single kernel to avoid intermediate HBM traffic
     - source: Kernel fusion
       predicate: can reduce total
       target:
@@ -253,14 +242,10 @@ concept_map:
       evidence:
       - chapter: 07_frameworks
         concept: Kernel fusion
-        quote: Most elementwise and normalization operators are memory-bound, so fusing a chain of k of them
-          into one kernel cuts idealized traffic from 2kNb to 2Nb and removes k-1 launches, but a compiler fuses
-          only what it sees together and fusion cannot drop values a backward rule must read.
+        quote: combines a chain of operations into a single kernel to avoid intermediate HBM traffic
       - chapter: 07_frameworks
         concept: Dispatch overhead law
-        quote: Each eagerly dispatched operation pays a fixed host cost of microseconds, so a workload of many
-          small kernels is overhead-bound when total dispatch time exceeds device time, while large GEMM-dominated
-          layers are device-bound; compilation, fusion, larger batches, and graph replay are the levers.
+        quote: each separate Python call also incurs dispatch latency
     - source: Kernel fusion
       predicate: reduces traffic through
       target:
@@ -272,14 +257,11 @@ concept_map:
       evidence:
       - chapter: 07_frameworks
         concept: Kernel fusion
-        quote: Most elementwise and normalization operators are memory-bound, so fusing a chain of k of them
-          into one kernel cuts idealized traffic from 2kNb to 2Nb and removes k-1 launches, but a compiler fuses
-          only what it sees together and fusion cannot drop values a backward rule must read.
+        quote: combines a chain of operations into a single kernel to avoid intermediate HBM traffic
       - chapter: 11_hw_acceleration
         concept: Operand-supply hierarchy
-        quote: Delivered throughput is set by where operands live, with registers and SRAM supplying the array
-          at its rate while HBM, host memory over PCIe, and flash fall off a bandwidth taper, so the diagnostic
-          is traffic across each boundary, not capacity alone.
+        quote: Registers and SRAM supply operands at the rate the array needs while reusing values that
+          would otherwise cross HBM repeatedly.
 
   learner_graph:
     schema_version: 1
@@ -288,7 +270,7 @@ concept_map:
       links:
         - relationship: rel.graph-break.fusion
           section: sec-ml-frameworks-hybrid-approaches-jit-compilation-8954
-          quote: 'each break separates compiled subgraphs with standard Python execution, reintroducing interpreter dispatch, resetting $\Latency$ amortization, and preventing fusion across the boundary.'
+          quote: 'The break brings back interpreter dispatch, resets $\Latency$ amortization, and prevents fusion across the boundary.'
           context: 'A data-dependent branch that returns control to Python can leave the compiler with a separate graph on each side.'
     concepts:
     - id: vol1.framework.autodiff
@@ -333,8 +315,9 @@ concept_map:
       status: draft
       evidence:
         section: sec-ml-frameworks-differentiation-problem-8b8a
-        quote: During the forward pass, the runtime records an execution tape and saves intermediate activation
-          buffers for subsequent derivative evaluations.
+        quote: Each node stores an operator's backward rule and holds references to the tensors needed to
+          evaluate its vector-Jacobian products. Those references keep the device buffers
+          live (@sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2).
     - id: vol1.field.relation-18
       source: vol1.framework.dispatch
       predicate: adds host time to
@@ -356,8 +339,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-ml-frameworks-dispatch-overhead-law-9e0a
-        quote: Compilation can provide its largest gains for overhead-bound workloads because fusion reduces
-          the number of dispatches.
+        quote: fusion reduces the number of dispatches
     - id: vol1.field.relation-20
       source: vol1.framework.fusion
       predicate: promotes local
@@ -368,5 +350,5 @@ concept_map:
       status: draft
       evidence:
         section: sec-ml-frameworks-hybrid-approaches-jit-compilation-8954
-        quote: Operator fusion keeps intermediate activations in registers or cache
+        quote: Fusion also keeps intermediate activations in registers or cache
     maps: []

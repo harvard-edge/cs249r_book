@@ -88,7 +88,7 @@
       else description = `Byte ${n} of 16 (${BYTES[i]}) from ${channel} writes into tail ring slot ${(n - HEAD - 1) % TAIL}, overwriting the oldest tail byte, ${snapshots[n - 1].ring[(n - HEAD - 1) % TAIL]}. Retained payload stays at 12 / 12 byte slots while omitted middle bytes increase to ${s.omitted} (${n} read = 4 head + 8 tail + ${s.omitted} omitted).`;
       steps.push({label: n <= HEAD ? `Read ${BYTES[i]}: fill the head` : n <= HEAD + TAIL ? `Read ${BYTES[i]}: fill the tail` : `Read ${BYTES[i]}: overwrite the oldest tail byte`, description});
     }
-    steps.push({label: 'Stage the bounded observation', description: `The body contains the head ABCD, the notice “${notice}”, and the chronological tail IJKLMNOP. These ASCII fields occupy ${bodyBytes} bytes before framing (${payloadBytes} retained output bytes plus ${bodyBytes - payloadBytes} notice bytes). Encoding the exit status and field boundaries requires additional space. The notice reports the omission count, but with no retained handle, the omitted bytes E through H cannot be recovered.`});
+    steps.push({label: 'Stage the bounded observation', description: `Both pipes reach end-of-file before the deadline. The body contains the head ABCD, the notice “${notice}”, and the chronological tail IJKLMNOP. These ASCII fields occupy ${bodyBytes} bytes before framing (${payloadBytes} retained output bytes plus ${bodyBytes - payloadBytes} notice bytes). Encoding the exit status and field boundaries requires additional space. The notice reports the omission count, but with no retained handle, the omitted bytes E through H cannot be recovered.`});
     const canvas = document.createElement('div'); canvas.className = 'osi-canvas'; canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'Original capture diagram. Scroll sideways to inspect. The view follows the current buffer.'); canvas.append(svg);
     const swipe = document.createElement('p'); swipe.className = 'osi-swipe'; swipe.textContent = 'Swipe the diagram sideways to inspect. The view follows each byte into its buffer.';
     function follow(x) {
@@ -141,7 +141,7 @@
       } else follow(center);
       if (!details.querySelector('.osi-accounting')) {
         const p = document.createElement('p'); p.className = 'osi-accounting';
-        p.textContent = 'Capture accounting: bytes read = retained head + retained tail + omitted middle. The payload buffers have their own capacity. The staged body also budgets for the omission notice, and its encoding adds status and framing. Pipe buffers and any separately authorized retained record have their own limits. Bytes and model tokens have different budgets.';
+        p.textContent = 'The adapter drains both pipes until both reach end-of-file or the capture deadline expires. It records which condition ended capture. Bytes read = retained head + retained tail + omitted middle. The payload buffers have their own capacity. The staged body also budgets for the omission notice, and its encoding adds status and framing. Pipe buffers and any separately authorized retained record have their own limits. Bytes and model tokens have different budgets.';
         details.append(p);
       }
     }

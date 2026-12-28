@@ -70,7 +70,7 @@ def sub(base, s):
     return f'{base}<tspan font-size="13" dy="5">{s}</tspan><tspan dy="-5">\u200a</tspan>'
 
 
-rows = [('Governance & Sustainability', "Same energy: Poland grid 41× Quebec's carbon", 'L15'), ('Assurance', 'DP noise: $200 error on a mean of 1,000 salaries', 'L13'), ('Operations', '864 false alarms a day from 1,000 monitors', 'L12'), ('Runtime & Serving', '12 requests of 128K tokens fill one 8-GPU node', 'L10'), ('Reliability & Control', 'Checkpoint every 13.8 min at 10,000 GPUs', 'L7'), ('Distributed Execution', '175B, pure data parallel, 1,024 GPUs: 15% efficient', 'L6'), ('Fabric & Storage', '2,450 GB checkpoint: 0.34 s to local NVMe', 'L4'), ('Facility & Accelerators', '10 GB: HBM 3.0 ms, NVLink 22.2, InfiniBand 200', 'L2')]
+rows = [('Governance & Sustainability', "Same energy: Poland grid 41× Quebec's carbon", 'L15'), ('Assurance', 'DP noise: $200 error on a mean of 1,000 salaries', 'L13'), ('Operations', '864 false alarms a day from 1,000 monitors', 'L12'), ('Runtime & Serving', 'One 8-GPU node holds at most 11 requests of 128K tokens', 'L10'), ('Reliability & Control', 'Checkpoint every 13.8 min at 10,000 GPUs', 'L7'), ('Distributed Execution', '175B, pure data parallel, 1,024 GPUs: 15% efficient', 'L6'), ('Fabric & Storage', '2,450 GB checkpoint: 0.34 s to local NVMe', 'L4'), ('Facility & Accelerators', '10 GB: HBM 3.0 ms, NVLink 22.2, InfiniBand 200', 'L2')]
 g = Svg(900, 372)
 for i, (name, number, lec) in enumerate(rows):
     y = 4 + i * 46

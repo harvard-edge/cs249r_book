@@ -1,0 +1,99 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol2/09_performance_engineering/09_performance_engineering.qmd
+calculations:
+  - id: runtime-loss
+    values:
+      waits: SchedulingGoodputSnapshot.input_wait_share
+      held: SchedulingGoodputSnapshot.scheduling_goodput
+      lost: RuntimeGoodputComposition.preempt_lost.m_as("s")
+      period: 1 / RuntimeGoodputComposition.preempt_rate_budget.m_as("1/s")
+      startup: RuntimeGoodputComposition.t_startup.m_as("s")
+      window: RuntimeGoodputComposition.window.m_as("s")
+      write: RuntimeGoodputComposition.t_write.m_as("s")
+      interval: RuntimeGoodputComposition.tau.m_as("s")
+      recovery: RuntimeGoodputComposition.t_recovery.m_as("s")
+      mtbf: RuntimeGoodputComposition.mtbf.m_as("s")
+      remaining: 1 - waits / held - (lost + startup) / period - startup / window
+      runtime: RuntimeGoodputComposition.runtime_goodput
+    lines:
+      - '1 - <waits> / <held> - (<lost> + <startup>) / <period:,> - <startup> / <window:,> \approx <remaining:.5f>'
+      - 'R \approx <remaining:.5f> - <write> / <interval:,.2f> - (<interval:,.2f> / 2 + <recovery>) / <mtbf:,.2f> \approx <runtime:.3f>'
+  - id: failure-crossover
+    values:
+      base: RuntimeGoodputComposition.n_gpus
+      initial: RuntimeGoodputComposition.mtbf.m_as("s")
+      size: RuntimeLossScaling.crossover_gpus
+      point: RuntimeLossScaling.job.at(size).result
+      mtbf: point.mtbf.m_as("s")
+      interval: point.interval.m_as("s")
+      write: RuntimeGoodputComposition.t_write.m_as("s")
+      recovery: RuntimeGoodputComposition.t_recovery.m_as("s")
+      failures: 100 * point.failure_side
+      waits: 100 * RuntimeGoodputComposition.input_wait
+    lines:
+      - 'M = <initial:,.2f>\ \text{s} \times <base> / <size:,> \approx <mtbf:,.2f>\ \text{s}'
+      - '<write> / <interval:.2f> + (<interval:.2f> / 2 + <recovery>) / <mtbf:,.2f> \approx <failures:.3f>\% > <waits:.3f>\%'
+  - id: gradient-ring
+    values:
+      nodes: OptimizerStepAccounting.dp_nodes
+      hops: nodes - 1
+      params: OptimizerStepAccounting.params / 1e9
+      width: OptimizerStepAccounting.grad_bytes.m_as("B")
+      gpus: OptimizerStepAccounting.tp_width
+      bandwidth: OptimizerStepAccounting.nic_bw.m_as("GB/s")
+      time: OptimizerStepAccounting.t_reduce.m_as("ms")
+    lines:
+      - '2 \times <hops> / <nodes> \times (<params>\ \text{billion} \times <width>\ \text{B} / <gpus>) / (<bandwidth>\ \text{GB/s}) = <time:.2f>\ \text{ms}'
+  - id: decode-peak
+    values:
+      decode: RooflineDiagnostic.decode
+      weights: OptimizerStepAccounting.params / decode.tp_size
+      work: decode.result.flops_per_step.m_as("flop") / weights
+      traffic: decode.result.weight_bytes.m_as("B") / weights
+      bandwidth: RooflineDiagnostic.h100_bw.m_as("TB/s")
+      peak: RooflineDiagnostic.h100_fp16_peak.m_as("TFLOP/s")
+      share: 100 * RooflineDiagnostic.achieved_fp16_util
+    lines:
+      - '(<work>\ \text{FLOPs} / <traffic>\ \text{B}) \times (<bandwidth>\ \text{TB/s}) / (<peak>\ \text{TFLOP/s}) \approx <share:.2f>\%'
+  - id: program-loss
+    values:
+      sched: GoodputDecomposition.sched
+      runtime: GoodputDecomposition.runtime
+      program: GoodputDecomposition.program
+      loss: 100 * GoodputDecomposition.p_share
+    lines:
+      - '\text{program loss} = S \times R \times (1 - P)'
+      - '<sched> \times <runtime:.3f> \times (1 - <program:.4f>) \approx <loss:.2f>\% \approx <loss:.0f>\%'
+  - id: trade-floor
+    values:
+      runtime: round(TradeProductRule.runtime, 2)
+      program: round(TradeProductRule.program, 2)
+      improved: round(TradeProductRule.program_ceiling, 2)
+      floor: runtime * program / improved
+      loss: 100 * (1 - program / improved)
+    lines:
+      - 'R^{\prime} = R \times P / P^{\prime} = <runtime:.2f> \times <program> / <improved> \approx <floor:.3f>'
+      - '\text{relative loss} = 1 - P / P^{\prime} = 1 - <program> / <improved> \approx <loss:.0f>\%'
+  - id: shared-build
+    values:
+      build: CompilationBreakEven.build_autotune.m_as("ms")
+      eager: CompilationBreakEven.payback.step_time.m_as("ms")
+      compiled: CompilationBreakEven.payback.compiled_step.m_as("ms")
+      tokens: CompilationBreakEven.tokens_autotune
+      replicas: CompilationBreakEven.replicas
+      seconds: CompilationBreakEven.shared_repay.m_as("s")
+    lines:
+      - '\text{tokens to repay} = <build:,>\ \text{ms} / ((<eager> - <compiled>)\ \text{ms/token}) \approx <tokens:,.0f>\ \text{tokens}'
+      - '\text{shared time} = <tokens:,.0f>\ \text{tokens} \times <compiled>\ \text{ms/token} / <replicas> \approx <seconds:.2f>\ \text{s}'
+  - id: llama-cost
+    values:
+      small: float(Literature.TrainingRuns.Llama3_405B_Gpus8K)
+      large: FleetCapacityOpening.llama3_gpus
+      old_mfu: float(Literature.TrainingRuns.Llama3_405B_Mfu8K)
+      new_mfu: float(Literature.TrainingRuns.Llama3_405B_Mfu16K)
+      ratio: large / small
+      time: small * old_mfu / (large * new_mfu)
+      increase: 100 * (ratio * time - 1)
+    lines:
+      - '\text{time ratio} = (<small:,> \times <old_mfu>) / (<large:,> \times <new_mfu>) \approx <time:.4f>'
+      - '\text{cost increase} = <ratio> \times <time:.4f> - 1 \approx <increase:.1f>\%'

@@ -18,6 +18,7 @@ Trace where a request spends time and what it holds while it waits.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 
 from mlsysim.core.units import ureg
 from mlsysim.core._rounding import at_most
@@ -316,6 +317,53 @@ def calc_batch_throughput_share(batch_size, fixed_time, per_request_time) -> flo
     """
     work = batch_size * per_request_time
     return (work / (fixed_time + work)).to("").magnitude
+
+
+def calc_prefix_hit_rate(requests: Iterable[tuple[int, int]]) -> float:
+    """Measure the fraction of input tokens served from cached prefixes.
+
+    A long request contributes more tokens to the denominator than a short one.
+
+    Parameters
+    ----------
+    requests : iterable of tuple of int
+        Each pair gives input tokens and reused prefix tokens, in that order.
+        Counts must be nonnegative and total input must be positive.
+
+    Returns
+    -------
+    float
+        Token-weighted hit fraction in [0, 1].
+
+    Notes
+    -----
+    Equation: sum(reused tokens) / sum(input tokens).
+
+    Assumptions: Each input position counts once per request and a reused
+    prefix is part of that request's input.
+
+    Excludes: Generated tokens, cache storage costs and latency savings.
+
+    References
+    ----------
+    Definition: vLLM, Automatic Prefix Caching, token hits divided by token queries.
+    https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/
+
+    Examples
+    --------
+    >>> calc_prefix_hit_rate([(10, 10), (90, 0)])
+    0.1
+    """
+    total_input = total_reused = 0
+    for input_tokens, reused_tokens in requests:
+        validate_count(input_tokens, "input_tokens", minimum=0)
+        validate_count(reused_tokens, "reused_tokens", minimum=0)
+        if reused_tokens > input_tokens:
+            raise ValueError("reused_tokens cannot exceed input_tokens")
+        total_input += int(input_tokens)
+        total_reused += int(reused_tokens)
+    validate_positive(total_input, "total input tokens")
+    return total_reused / total_input
 
 
 def calc_padding_waste_fraction(lengths) -> float:

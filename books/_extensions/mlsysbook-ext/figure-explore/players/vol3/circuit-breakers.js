@@ -131,12 +131,12 @@
         {
           label: 'Guard CLOSED below sample floor (|W| = 8)',
           description:
-            'Inside one dependency scope, the breaker starts CLOSED (policy n_min = 10, r_trip = 50%, base T_cool = 5 s, cap = 35 s); with |W| = 8 classified outcomes and 2 timeouts, |W| < 10 prevents an early low-traffic trip.'
+            'Inside one dependency scope, the breaker starts CLOSED (policy n_min = 10, r_trip = 50%, base T_cool = 5 s, cap = 35 s); the window holds 8 outcomes, including 2 timeouts. The breaker requires at least 10 outcomes before it can trip.'
         },
         {
           label: 'Trip to OPEN at 7/12 failures (58.3%)',
           description:
-            'Infrastructure timeouts push the rolling window to 7 failures in |W| = 12 dispatched calls (58.3% ≥ 50%): the breaker trips to OPEN, starts the initial 5 s wait (amber bar), and withholds new calls while in-flight work settles.'
+            'The rolling window now holds 12 classified outcomes, including 7 timeouts. The failure fraction reaches 58.3%, above the 50% threshold. The breaker opens for 5 s and withholds new calls while earlier calls settle.'
         },
         {
           label: 'Claim atomic HALF_OPEN probe (gen = 1)',
@@ -151,7 +151,7 @@
         {
           label: 'Fence late gen-1 reply at operation table',
           description:
-            'When the delayed reply from generation 1 finally arrives, it settles its own operation record and charges in the operation table, yet because 1 < active breaker_generation = 2 the OPEN breaker changes zero state.'
+            'The late reply from generation 1 settles its own operation and charges. The breaker stays OPEN because the current generation is 2.'
         },
         {
           label: 'Admit single gen-3 probe after 10 s wait',
@@ -193,7 +193,7 @@
         {
           label: 'Fail probe 4; hold at 35 s ceiling',
           description:
-            'A fourth failed probe (gen = 7 → 8) computes min(2 × 35, 35) = 35 s, holding probe spacing at the 35 s cap (red bar 5) so the degraded dependency is never hammered.'
+            'A fourth failed probe (gen = 7 → 8) computes min(2 × 35, 35) = 35 s, holding probe spacing at the 35 s cap (red bar 5) until another probe is permitted.'
         },
         {
           label: 'Recover on gen-9 probe and reset 5 s base',
@@ -225,7 +225,7 @@
         {
           label: 'Keep healthy tenants unblocked in CLOSED',
           description:
-            'Because client schema errors do not inflate the infrastructure failure numerator, one confused trajectory cannot trip the breaker or lock out healthy tenants.'
+            'The endpoint’s schema rejections count as nonfailures. The breaker stays CLOSED for this tenant, and the policy applies separately to other tenants.'
         },
         {
           label: 'Evict older timeout from sliding window',
@@ -442,7 +442,11 @@
           ? `Trip check: |W| = ${d.W} ${d.W >= 10 ? '≥' : '<'} 10 and r = ${ratePct}% < 50% · Endpoint schema errors enter W as non-failures; local blocks stay excluded.`
           : isFencedStep
             ? 'Generation guard: late reply gen = 1 < active breaker_generation = 2 → operation table settles record, breaker remains OPEN.'
-            : `Trip check: |W| = ${d.W} ${d.W >= 10 ? '≥' : '<'} 10 and r = ${ratePct}% ${Number(ratePct) >= 50 ? '≥' : '<'} 50% · Backoff recurrence T_cool ← min(2·T_cool, 35 s).`;
+            : d.state === 'CLOSED' || d.gen === 0
+              ? `Trip check: |W| = ${d.W} ${d.W >= 10 ? '≥' : '<'} 10 and r = ${ratePct}% ${Number(ratePct) >= 50 ? '≥' : '<'} 50%.`
+              : d.state === 'HALF_OPEN'
+                ? 'One probe holds the slot. Only its generation can close the breaker.'
+                : `The probe failed. The new cooldown is ${d.cool} s, capped at 35 s.`;
 
       root.dataset.step = String(index);
       root.dataset.state = d.state;
@@ -456,9 +460,9 @@
       layout: 'compact',
       title: 'How does a scoped circuit breaker trip, fence late probe replies, and cap exponential cooldowns?',
       intro:
-        'Follow a scoped breaker from CLOSED to OPEN at a 50% failure rate as atomic HALF_OPEN probes advance breaker_generation and double cooldowns from 5 s toward 35 s.',
+        'Follow a scoped breaker as it checks the sample count and failure fraction, admits one probe at a time, and lengthens the cooldown after a failure.',
       scope:
-        'Deterministic protocol trace over fig-vol3-circuit-breakers.svg implementing the chapter trip rule (|W| ≥ n_min and r ≥ r_trip) and cooldown recurrence T_cool ← min(2·T_cool, T_cool^max) with declared policy parameters n_min = 10, r_trip = 50%, base T_cool = 5 s, and cap T_cool^max = 35 s (matching the 5 drawn bar lengths 20, 40, 80, 140, 140 px at 4 px/s). Distinguishes local breaker_generation fencing from trajectory control_epoch and storage owner_epoch.',
+        'The policy requires at least 10 classified outcomes and a failure fraction of at least 50%. The initial cooldown is 5 s. Each failed probe doubles the cooldown up to 35 s. The generation number belongs to this breaker alone.',
       viewControls,
       steps,
       render(i, { stage, details }) {

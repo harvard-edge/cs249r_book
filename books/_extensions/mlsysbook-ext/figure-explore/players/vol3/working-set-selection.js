@@ -101,7 +101,7 @@
           { x: 252, y: 98, w: 58, h: 204, rx: 2, s: '#DC2626', f: 'rgba(220, 38, 38, 0.12)' },
           { x: 252, y: 218, w: 58, h: 24, rx: 2, s: '#DC2626', f: 'rgba(220, 38, 38, 0.22)' }
         ],
-        badge: { x: 225, y: 54, text: 'Panel A · Turn t+2: 6 slices (60%) crush state to 10%', s: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
+        badge: { x: 225, y: 54, text: 'Panel A · Turn t+2: 6 slices (60%) leave 10% for state', s: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
         focus: 'M36,36h314v302h-314z',
         stateA: '10% SQUEEZED (6 slices)',
         stateB: '45% protected',
@@ -117,7 +117,7 @@
         focus: 'M346,36h316v302h-316z',
         stateA: '10% squeezed',
         stateB: '45% steady (4 off-wire)',
-        stripObs: '4 offloaded',
+        stripObs: '2 slices (20%)',
         note: 'Selection bounds inline S_obs at 20% across every turn by moving 4 older results outside the serialized request.'
       },
       {
@@ -125,12 +125,12 @@
           { x: 500, y: 108, w: 58, h: 194, rx: 2, s: '#16A34A', f: 'rgba(22, 163, 74, 0.12)' },
           { x: 588, y: 102, w: 66, h: 96, rx: 3, s: '#7C3AED', f: 'rgba(124, 58, 237, 0.16)' }
         ],
-        badge: { x: 495, y: 54, text: 'Retrieve by handle on demand · 2.15× lower 30-turn token bill', s: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
+        badge: { x: 495, y: 54, text: 'Retrieve by handle · 30-turn input totals', s: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
         focus: 'M28,36h634v306h-634z',
-        stateA: '3.03M 30-turn tokens (overflows)',
-        stateB: '1.41M 30-turn tokens (2.15× lower)',
-        stripObs: '2.15× lower spend',
-        note: 'Reference repair budget (Scenarios.RepairContextBudget): appending overflows after turn 20 (3.03M tokens vs. 1.41M selected).'
+        stateA: '3.03M tokens with a larger window',
+        stateB: '1.41M tokens',
+        stripObs: '2.1× as many by appending',
+        note: 'With fixed task state, appending exceeds the 128,000-token window on turn 21. The 30-turn comparison allows a larger window for appending.'
       }
     ];
 
@@ -153,7 +153,7 @@
       {
         label: 'Append at turn t+2 (6 slices displace task state)',
         description:
-          'By turn t+2 in Panel A, 6 accumulated observation slices occupy 60% of the input budget and crush S_state to a 10% red sliver, crowding out constraints and code excerpts needed for the next step.'
+          'By turn t+2 in Panel A, 6 observation slices occupy 60% of the input budget. The red segment leaves 10% for task state, so the runtime may drop constraints or code excerpts.'
       },
       {
         label: 'Offload 4 older results to retained records',
@@ -163,7 +163,7 @@
       {
         label: 'Retrieve external records on demand by handle',
         description:
-          'Compact handles let later steps fetch specific retained records back into the working set only when needed, protecting task state and cutting 30-turn cumulative input spend by 2.15× (1.41M vs. 3.03M tokens in the chapter repair budget).'
+          'The runtime can retrieve a retained record by its handle. In the repair example, selection uses 1.41M input tokens over 30 turns. With a window large enough for all 30 turns, appending uses 3.03M tokens, about 2.1 times as many.'
       }
     ];
 
@@ -234,16 +234,16 @@
       liveStrip.innerHTML = `
         <span class="${index >= 3 ? 'is-squeezed' : ''}">Append <strong>${index === 5 ? '3.03M tok' : index >= 3 ? '10% state' : index === 2 ? '30% state' : '45% state'}</strong></span>
         <span class="is-steady">Select <strong>${index === 5 ? '1.41M tok' : '45% state'}</strong></span>
-        <span>Inline S_obs <strong>${s.stripObs}</strong></span>
+        <span>${index === 5 ? 'Append / select' : 'Inline S_obs'} <strong>${s.stripObs}</strong></span>
       `;
 
       cards.innerHTML = `
         <div class="v3-ws-card ${index >= 3 ? 'is-squeezed' : ''}">
-          <span>Panel A · Append Every Result (S_state)</span>
+          <span>Panel A · Append Every Result (${index === 5 ? 'total input' : 'S_state'})</span>
           <strong>${s.stateA}</strong>
         </div>
         <div class="v3-ws-card is-steady">
-          <span>Panel B · Working-Set Selection (S_state)</span>
+          <span>Panel B · Working-Set Selection (${index === 5 ? 'total input' : 'S_state'})</span>
           <strong>${s.stateB}</strong>
         </div>
       `;
@@ -257,9 +257,9 @@
       layout: 'compact',
       title: 'How does working-set selection keep appended tool results from displacing task state?',
       intro:
-        'Compare naive appending from 2 to 6 observation slices against working-set selection that offloads 4 older results to protect task state.',
+        'Compare how appending 6 observation slices and retaining only 2 in the request affect the space available for task state.',
       scope:
-        'Schematic request-bar shares from context_working_set_dynamics.svg (15% system, 15% tools, 10% per observation slice beneath S_max − K_max, with K_max output reserve above), paired in Step 6 with mlsysim Scenarios.RepairContextBudget (128k window, 8k reserve, overflow after turn 20, 3.03M appended vs. 1.41M selected tokens over 30 turns).',
+        'Schematic request-bar shares from context_working_set_dynamics.svg (15% system, 15% tools, 10% per observation slice beneath S_max − K_max, with K_max output reserve above), paired in Step 6 with mlsysim Scenarios.RepairContextBudget (128k window, 8k reserve, overflow on turn 21, 3.03M appended vs. 1.41M selected tokens over 30 turns).',
       steps,
       render(i, { stage, details }) {
         if (!canvas.isConnected) stage.append(canvas, liveStrip);

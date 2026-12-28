@@ -106,7 +106,7 @@ def reach_steps():
         g.save(f'reach_step{step}')
 
 def admit_steps():
-    rows = [('authentic', 'protected against forgery and alteration'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
+    rows = [('authentic', 'unforgeable, unrevoked, holder-bound'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
     for step in range(1, 6):
         g = SVG(900, 340)
         for i, (cond, gloss) in enumerate(rows):
@@ -336,7 +336,7 @@ def cbars(path, rows, xlabel, log=False, height=2.6, xmax=None):
 def syscall_plots():
     sup = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
     cbars(out / 'tax.svg', [('Container', 0.15, 'memory', '0.15 s'), ('MicroVM', 0.1, 'compute', '0.10 s'), ('User-space', 3.6, 'network', '3.6 s')], 'Seconds added per million calls', height=3.0, xmax=5.0)
-    cbars(out / 'gvisor.svg', [('native', 0.22, 'neutral', '0.22'), ('container', 0.29, 'memory', '0.29'), ('gVisor', 0.63, 'network', '0.63'), ('+ host call', 5.96, 'network', '5.96'), ('+ file proxy', 45.5, 'danger', '45.5')], 'µs per call (log)', log=True, height=3.0)
+    cbars(out / 'gvisor.svg', [('native', 0.22, 'neutral', '0.22'), ('container', 0.29, 'memory', '0.29'), ('gVisor', 0.63, 'network', '0.63'), ('+ host call', 5.96, 'network', '5.96'), ('+ Gofer', 45.5, 'danger', '45.5')], 'µs per call (log)', log=True, height=3.0)
 
 def setup_plot():
     setup = 15.0
@@ -379,7 +379,7 @@ def pool_plots():
         ax.plot([restore], [tail(restore)], 'o', ms=12, color=C['data'], mec='white')
         ax.annotate('15 ms', (restore, tail(restore)), xytext=(32, 1.2e-05), color=C['data'], fontsize=17, fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['data'], lw=1.5))
         ax.axvline(22.70100888, color=C['neutral'], lw=1.5, ls=':')
-        ax.text(26, 0.03, 'fails past 22 ms', color=C['neutral'], fontsize=16)
+        ax.text(26, 0.03, '22 ms budget', color=C['neutral'], fontsize=16)
         ax.set_yscale('log')
         ax.set_xlabel('Restore time (ms)')
         ax.set_ylabel(f'Miss chance, {reserve} standby')
@@ -388,7 +388,7 @@ def pool_plots():
         ax.grid(color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
         sp.save(fig, str(out / 'pool_miss.svg'))
-    cbars(out / 'pool_mem.svg', [('Private', 322.1, 'danger', '322.1 GB'), ('Shared', 39.0, 'data', '39.0 GB')], 'GB for 600 leases', height=2.3)
+    cbars(out / 'pool_mem.svg', [('Private', 322.1, 'danger', '322.1 GB'), ('Shared', 39.0, 'data', '39.0 GB')], 'Guest pages (GB) for 600 leases', height=2.3)
 
 def cybench_plot():
     from collections import Counter

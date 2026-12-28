@@ -5,8 +5,8 @@ const spec = {
   "viewBox": "0 0 760 370",
   "asset": "vol3-event-sourcing.svg",
   "question": "What survives a crash, and what must remain unknown?",
-  "intro": "Fold 5 surviving log cells after a worker crash through the deterministic reducer to reconstruct trajectory state without repeating model or tool calls.",
-  "scope": "A crash erases runtime memory (top panel). The durable append-only log (bottom panel) retains 5 ordered cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The reservation in e2 covers the model call. The reservation in e4 covers test_r18 on workspace ws_r18. The log contains no ToolResult. Each moving packet represents a deterministic fold step R_k = apply(R_{k-1}, e_k) without a network or tool call.",
+  "intro": "Fold the surviving events after a worker crash through the deterministic reducer to reconstruct trajectory state without repeating model or tool calls.",
+  "scope": "A crash erases runtime memory (top panel). The durable append-only log (bottom panel) retains the events from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The paired cells each contain two events. The reservation in e3 covers the model call. The reservation in e6 covers test_r18 on workspace ws_r18. The log contains no ToolResult. Each moving packet represents a deterministic fold step R_k = apply(R_{k-1}, e_k) without a network or tool call.",
   "purpose": "Make the durable log survive while volatile state disappears, then rebuild admission, reservation, and unresolved intent without replaying external effects.",
   "guard": "The log is authoritative only within its declared durability and payload-retention contract. Missing outcomes remain unknown. Reducer replay is not a model call or a tool invocation; crash recovery does not release an unresolved reservation.",
   "slots": {
@@ -52,7 +52,7 @@ const spec = {
   "states": [
     {
       "label": "Retain the durable event tape",
-      "description": "Before the crash, the durable append-only log spans 5 cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The dashed cell beyond boundary j shows that no ToolResult was recorded.",
+      "description": "Before the crash, the durable append-only log spans 7 events in 5 cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The dashed cell beyond boundary j shows that no ToolResult was recorded.",
       "text": {
         "header": "Live record before crash",
         "admit": "admission held",
@@ -61,7 +61,7 @@ const spec = {
         "reducer": "apply(R, e)"
       },
       "values": [
-        "5 durable cells (e1..ej at boundary j)",
+        "7 durable events (e1..ej at boundary j)",
         "Live Rj in runtime memory",
         "Test reservation held in log and live projection",
         "No recorded ToolResult past boundary j",
@@ -88,7 +88,7 @@ const spec = {
     },
     {
       "label": "Lose the volatile projection",
-      "description": "A worker crash wipes the dashed top region (Runtime memory), erasing the in-memory trajectory projection. The replacement worker starts from initial base state R0 and prepares to fold the events in the 5 surviving cells in log order.",
+      "description": "A worker crash wipes the dashed top region (Runtime memory), erasing the in-memory trajectory projection. The replacement worker starts from initial base state R0 and prepares to fold the 7 surviving events in log order.",
       "text": {
         "header": "Projection lost on crash",
         "admit": "volatile record lost",
@@ -97,9 +97,9 @@ const spec = {
         "reducer": "apply(R, e)"
       },
       "values": [
-        "5 cells intact on durable tape (e1..ej)",
-        "Reset to base R0 after crash (0 / 5 folded)",
-        "Log retains reservations for the model call (e2) and test (e4)",
+        "7 events intact on the durable tape (e1..ej)",
+        "Reset to base R0 after crash (0 / 7 folded)",
+        "Log retains reservations for the model call (e3) and test (e6)",
         "No recorded ToolResult",
         "0 model or tool re-executions"
       ],
@@ -137,9 +137,9 @@ const spec = {
         "reducer": "apply(R0, e1)"
       },
       "values": [
-        "Folding e1 (TaskStarted), 1 / 5",
+        "Folding e1 (TaskStarted), 1 / 7",
         "R1 = apply(R0, e1): task started",
-        "Reservations in e2 and e4 await replay",
+        "Reservations in e3 and e6 await replay",
         "No recorded ToolResult",
         "Deterministic reducer only (no I/O)"
       ],
@@ -198,19 +198,19 @@ const spec = {
       }
     },
     {
-      "label": "Fold ContextBuilt and BudgetReserved",
-      "description": "Cell e2 records the input manifest (ContextBuilt) and the budget reservation for the model call (BudgetReserved) before dispatch. The reducer restores both without rebuilding the prompt from live files.",
+      "label": "Fold ContextBuilt",
+      "description": "Event e2 (ContextBuilt) restores the input manifest without rebuilding the prompt from live files. The model reservation follows in e3.",
       "text": {
         "header": "Reconstructed record",
         "admit": "context reconstructed",
-        "reserved": "model budget reserved",
+        "reserved": "no reservation yet",
         "result": "no tool result replayed",
         "reducer": "apply(R1, e2)"
       },
       "values": [
-        "Folding e2 (ContextBuilt + BudgetReserved), 2 / 5",
-        "R2 = apply(R1, e2) restores the input manifest and model reservation",
-        "R2 includes only the model reservation (e2)",
+        "Folding e2 (ContextBuilt), 2 / 7",
+        "R2 = apply(R1, e2) restores the input manifest",
+        "Reservations in e3 and e6 await replay",
         "No recorded ToolResult",
         "Deterministic reducer only (no I/O)"
       ],
@@ -218,7 +218,7 @@ const spec = {
         "crashed": true,
         "folded": 2,
         "authorized": false,
-        "projection_reserved": true,
+        "projection_reserved": false,
         "durable_reservation": true,
         "projection_intent": false,
         "durable_intent": true,
@@ -237,7 +237,78 @@ const spec = {
         "route": [
           [
             205,
-            276
+            288
+          ],
+          [
+            205,
+            235
+          ],
+          [
+            380,
+            235
+          ],
+          [
+            380,
+            172
+          ],
+          [
+            380,
+            115
+          ],
+          [
+            538,
+            115
+          ],
+          [
+            630,
+            115
+          ]
+        ],
+        "role": "state",
+        "lock_camera": false
+      }
+    },
+    {
+      "label": "Fold the model reservation",
+      "description": "Event e3 (BudgetReserved) restores the reservation for the model call. The reducer applies it after ContextBuilt, even when the store writes both events in one batch.",
+      "text": {
+        "header": "Reconstructed record",
+        "admit": "context reconstructed",
+        "reserved": "model budget reserved",
+        "result": "no tool result replayed",
+        "reducer": "apply(R2, e3)"
+      },
+      "values": [
+        "Folding e3 (BudgetReserved), 3 / 7",
+        "R3 = apply(R2, e3) restores the model reservation",
+        "R3 includes only the model reservation (e3)",
+        "No recorded ToolResult",
+        "Deterministic reducer only (no I/O)"
+      ],
+      "facts": {
+        "crashed": true,
+        "folded": 3,
+        "authorized": false,
+        "projection_reserved": true,
+        "durable_reservation": true,
+        "projection_intent": false,
+        "durable_intent": true,
+        "result_recorded": false,
+        "model_reexecuted": false,
+        "tool_reexecuted": false,
+        "log_intact": true
+      },
+      "camera": [
+        630,
+        125
+      ],
+      "fade": [],
+      "motion": {
+        "label": "e3",
+        "route": [
+          [
+            205,
+            312
           ],
           [
             205,
@@ -270,24 +341,24 @@ const spec = {
     },
     {
       "label": "Fold ModelReplied",
-      "description": "Event e3 (ModelReplied) folds through R3 = apply(R2, e3), restoring the recorded completion proposing test_r18 from the log payload without invoking the foundation model or spending fresh tokens.",
+      "description": "Event e4 (ModelReplied) folds through R4 = apply(R3, e4), restoring the recorded completion proposing test_r18 from the log payload without invoking the foundation model or spending fresh tokens.",
       "text": {
         "header": "Reconstructed record",
         "admit": "proposal recorded",
         "reserved": "model budget reserved",
         "result": "no tool result replayed",
-        "reducer": "apply(R2, e3)"
+        "reducer": "apply(R3, e4)"
       },
       "values": [
-        "Folding e3 (ModelReplied), 3 / 5",
-        "R3 = apply(R2, e3): model proposal restored",
-        "R3 retains the model reservation (e2)",
+        "Folding e4 (ModelReplied), 4 / 7",
+        "R4 = apply(R3, e4): model proposal restored",
+        "R4 retains the model reservation (e3)",
         "No recorded ToolResult",
         "0 model calls (saved completion replayed)"
       ],
       "facts": {
         "crashed": true,
-        "folded": 3,
+        "folded": 4,
         "authorized": false,
         "projection_reserved": true,
         "durable_reservation": true,
@@ -304,7 +375,7 @@ const spec = {
       ],
       "fade": [],
       "motion": {
-        "label": "e3",
+        "label": "e4",
         "route": [
           [
             315,
@@ -340,25 +411,25 @@ const spec = {
       }
     },
     {
-      "label": "Fold test authorization and reservation",
-      "description": "Cell e4 records authorization for test_r18 (Authorized) and its separate budget reservation (BudgetReserved). The reducer restores the test admission and reservation in the green rows. Both can be rebuilt because cell e4 survived the crash in the log.",
+      "label": "Fold test authorization",
+      "description": "Event e5 (Authorized) restores the authorization decision for test_r18. The reducer still has to apply the test reservation in e6.",
       "text": {
         "header": "Reconstructed record",
-        "admit": "admission held",
-        "reserved": "reservation held",
+        "admit": "test authorized",
+        "reserved": "model budget reserved",
         "result": "no tool result replayed",
-        "reducer": "apply(R3, e4)"
+        "reducer": "apply(R4, e5)"
       },
       "values": [
-        "Folding e4 (Authorized + BudgetReserved), 4 / 5",
-        "R4 = apply(R3, e4) restores test admission and reservation",
-        "Test reservation held in log and reconstructed R4",
+        "Folding e5 (Authorized), 5 / 7",
+        "R5 = apply(R4, e5) restores test authorization",
+        "Test reservation in e6 awaits replay",
         "No recorded ToolResult",
         "Crash does not release locked budget"
       ],
       "facts": {
         "crashed": true,
-        "folded": 4,
+        "folded": 5,
         "authorized": true,
         "projection_reserved": true,
         "durable_reservation": true,
@@ -375,11 +446,82 @@ const spec = {
       ],
       "fade": [],
       "motion": {
-        "label": "e4",
+        "label": "e5",
         "route": [
           [
             425,
-            292
+            288
+          ],
+          [
+            425,
+            235
+          ],
+          [
+            380,
+            235
+          ],
+          [
+            380,
+            172
+          ],
+          [
+            380,
+            115
+          ],
+          [
+            538,
+            115
+          ],
+          [
+            630,
+            115
+          ]
+        ],
+        "role": "state",
+        "lock_camera": false
+      }
+    },
+    {
+      "label": "Fold the test reservation",
+      "description": "Event e6 (BudgetReserved) restores the reservation for test_r18. The reconstructed record now holds both the admission and the reservation for the test.",
+      "text": {
+        "header": "Reconstructed record",
+        "admit": "admission held",
+        "reserved": "reservation held",
+        "result": "no tool result replayed",
+        "reducer": "apply(R5, e6)"
+      },
+      "values": [
+        "Folding e6 (BudgetReserved), 6 / 7",
+        "R6 = apply(R5, e6) restores the test reservation",
+        "Test reservation held in log and reconstructed R6",
+        "No recorded ToolResult",
+        "Crash does not release locked budget"
+      ],
+      "facts": {
+        "crashed": true,
+        "folded": 6,
+        "authorized": true,
+        "projection_reserved": true,
+        "durable_reservation": true,
+        "projection_intent": false,
+        "durable_intent": true,
+        "result_recorded": false,
+        "model_reexecuted": false,
+        "tool_reexecuted": false,
+        "log_intact": true
+      },
+      "camera": [
+        630,
+        125
+      ],
+      "fade": [],
+      "motion": {
+        "label": "e6",
+        "route": [
+          [
+            425,
+            312
           ],
           [
             425,
@@ -412,16 +554,16 @@ const spec = {
     },
     {
       "label": "Fold the unresolved tool intent",
-      "description": "Event ej (ToolIntent test_r18) folds through Rj = apply(R4, ej) at boundary j. The empty ToolResult cell leaves test_r18 unresolved. Replay neither infers an outcome nor dispatches the test. The log alone cannot show whether the request was sent before the crash.",
+      "description": "Event ej (ToolIntent test_r18) folds through Rj = apply(R6, ej) at boundary j. The empty ToolResult cell leaves test_r18 unresolved. Replay neither infers an outcome nor dispatches the test. The log alone cannot show whether the request was sent before the crash.",
       "text": {
         "header": "Reconstructed record",
         "admit": "admission held",
         "reserved": "reservation held",
         "result": "test_r18 unresolved",
-        "reducer": "apply(R4, ej)"
+        "reducer": "apply(R6, ej)"
       },
       "values": [
-        "Folded ej (ToolIntent test_r18), 5 / 5",
+        "Folded ej (ToolIntent test_r18), 7 / 7",
         "Rj = fold(R0, [e1..ej]) complete at boundary j",
         "Test reservation held in log and reconstructed Rj",
         "test_r18 unresolved (ToolResult absent)",
@@ -429,7 +571,7 @@ const spec = {
       ],
       "facts": {
         "crashed": true,
-        "folded": 5,
+        "folded": 7,
         "authorized": true,
         "projection_reserved": true,
         "durable_reservation": true,
@@ -533,7 +675,12 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
     row.style.fill='#e2e8f0';
    }else row.style.removeProperty('fill');
   }
-  if(frame.facts?.folded>=1){markerLayer.append(node('rect',{x:40+(frame.facts.folded-1)*110,y:276,width:110,height:48,rx:3,fill:'none',stroke:'#0284c7','stroke-width':2.5}));}
+  if(frame.facts?.folded>=1){
+   // Each packet starts at its event, including the separate rows of a paired cell.
+   const [x,y]=frame.motion.route[0];
+   const height=y===288||y===312?24:48;
+   markerLayer.append(node('rect',{x:x-55,y:height===48?276:y-12,width:110,height,rx:3,fill:'none',stroke:'#0284c7','stroke-width':2.5}));
+  }
   for(const c of circles)for(const k of ['fill','stroke','stroke-width']){if(c[k]!==null)c.n.setAttribute(k,c[k]);}
   for(const p of frame.circles||[]){const c=circles.find(c=>Number(c.n.getAttribute('cx'))===p.x&&Number(c.n.getAttribute('cy'))===p.y&&Number(c.n.getAttribute('r'))===(p.r||8));if(!c)throw Error('Original graph node changed');for(const k of ['fill','stroke','stroke-width'])if(p[k])c.n.setAttribute(k,p[k]);}
   for(const m of frame.marks||[]){frameBox(m.x,m.y,m.color||'#0284c7');}

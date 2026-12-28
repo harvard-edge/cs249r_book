@@ -6,11 +6,11 @@ format:
 
 # Optimization Principles {.unnumbered}
 
-A working model is rarely an efficient one. Part II established how to construct ML systems that respect physical constraints; Part III addresses how to meet real-world demands on time, memory, and energy. Efficiency is also what keeps the bitter lesson affordable, because models grow with the computation available while budgets and deployment envelopes do not. Each optimization navigates a frontier, improving one metric (accuracy, latency, energy) while managing the cost to others, and each is a form of co-design. Data selection shapes the workload the algorithm sees, compression trades surplus model capacity and numerical precision for physical feasibility, and hardware acceleration specializes silicon and dataflows to execute the remaining work efficiently, while benchmarking verifies whether those gains survive end-to-end execution. The principles here are the bounds and cost models of efficiency, which determine *why* some models are fast and affordable while others are slow and prohibitively expensive.
+A working model is rarely an efficient one. Part II established how to construct ML systems that respect physical constraints. Part III addresses how to meet real-world demands on time, memory, and energy. Efficiency is also what keeps the bitter lesson affordable, because models grow with the computation available while budgets and deployment envelopes do not. Each optimization navigates a frontier, seeking to improve one metric (accuracy, latency, energy) while managing the cost to others, and each is a form of co-design. Data selection shapes the workload the algorithm sees. Compression trades surplus model capacity and numerical precision for physical feasibility. Hardware acceleration specializes silicon and dataflows to execute the remaining work efficiently, and benchmarking tests whether the predicted gains survive end-to-end execution. The principles here are the bounds and cost models of efficiency, which determine *why* some models are fast and affordable while others are slow and prohibitively expensive.
 
 ::: {#pri-pareto-frontier .callout-principle title="The Pareto frontier"}
 
-**Bound**: Over a fixed set of feasible designs, once better and worse are defined for each objective (such as higher accuracy or lower latency), a point lies on the Pareto frontier exactly when no other feasible design is at least as good on every objective and strictly better on one. Removing avoidable waste—such as duplicate training examples or unfused memory traffic—moves a dominated design toward the frontier without worsening quality; once on the frontier, improving one objective worsens another unless co-design shifts the feasible set itself.
+**Bound**: Over a fixed set of feasible designs, once better and worse are defined for each objective (such as higher accuracy or lower latency), a point lies on the Pareto frontier exactly when no other feasible design is at least as good on every objective and strictly better on one. Removing avoidable waste, such as duplicate training examples or unfused memory traffic, moves a dominated design toward the frontier without worsening quality. Once a design is on the frontier, improving one objective worsens another unless co-design shifts the feasible set itself.
 
 - **Data selection**: Trades selection overhead or rare-slice coverage against training compute ($\text{Samples/Task}$) when pruning redundant or low-signal examples.
 - **Quantization**: Trades numerical precision (and potentially task accuracy or calibration effort) for smaller memory footprint, lower memory-bandwidth traffic and energy, and higher throughput on hardware with native low-precision arithmetic.
@@ -21,20 +21,20 @@ A working model is rarely an efficient one. Part II established how to construct
 
 :::
 
-Navigating the Pareto frontier requires knowing *which* resource to optimize. Before selecting a technique, engineers must diagnose whether the workload is limited by computation, memory movement, or dispatch latency. Arithmetic intensity supplies the first test. Setting the iron law's memory term equal to its ideal compute term (at peak utilization, $\EfficiencyHw = 1$) yields its threshold, the ridge point, equal to the machine's peak compute rate for the active numerical precision and execution unit divided by its memory bandwidth. Part II already compared training kernels against that threshold; Part III formalizes the threshold into the Roofline Model, giving an explicit rule for choosing an optimization.
+Navigating the Pareto frontier requires knowing *which* resource to optimize. Before selecting a technique, engineers must diagnose whether the workload is limited by computation, memory movement, or dispatch latency. Arithmetic intensity supplies the first test. Its threshold, the ridge point, comes from setting the iron law's memory term equal to its ideal compute term (at peak utilization, $\EfficiencyHw = 1$). The ridge point equals the machine's peak compute rate for the active numerical precision and execution unit divided by its memory bandwidth. Part II already compared training kernels against that threshold. Part III formalizes it into the Roofline Model, giving an explicit rule for choosing an optimization.
 
 ::: {#pri-arithmetic-intensity .callout-principle title="Arithmetic intensity law"}
 
 **Bound**: Attainable throughput ($\AttainableComputeRate$) is no greater than the minimum of peak compute ($\PeakRate$, for the active numerical precision and execution unit) and DRAM bandwidth ($\Bandwidth$) times operational intensity ($\ArithmeticIntensity$, arithmetic intensity measured at the cache–DRAM boundary) [@williams2009]:
 $$ \AttainableComputeRate \leq \min(\PeakRate, \ArithmeticIntensity\times \Bandwidth) $$
 
-Operational intensity and DRAM bandwidth must both be measured at the cache–DRAM boundary; this ideal bound excludes launch, synchronization, and other fixed overheads.
+Operational intensity and DRAM bandwidth must both be measured at the cache–DRAM boundary. This ideal bound excludes launch, synchronization, and other fixed overheads.
 
 **Implication**: Adding peak compute does not raise the ideal roofline bound for a bandwidth-bound kernel. Engineers must identify whether the bottleneck is compute, bandwidth, or another system term before selecting an optimization.
 
 :::
 
-Many important ML kernels fall on the memory-bound side of the ridge point, especially low-reuse operations such as embedding lookup, normalization, softmax, depthwise convolution, and small-batch inference paths. Dense matrix multiplications and convolutions can instead be compute-bound when batching, large tensor dimensions, and on-chip data reuse push operational intensity above the ridge point. This split is a consequence of the memory wall: processor speed has historically outpaced memory bandwidth, and the cumulative gap has widened over three decades [@wulf1995; @gholami2024]. Neural networks, with their large weight tensors and uneven data reuse, are especially vulnerable, so @tbl-bottleneck-diagnostic maps each bottleneck regime to the optimizations that address its dominant term and the changes that leave it untouched.
+Many important ML kernels fall on the memory-bound side of the ridge point, especially low-reuse operations such as embedding lookup, normalization, softmax, depthwise convolution, and small-batch inference paths. Dense matrix multiplications and convolutions can instead be compute-bound when batching, large tensor dimensions, and on-chip data reuse push operational intensity above the ridge point. This split is a consequence of the memory wall: processor speed has historically outpaced memory bandwidth, and the cumulative gap has widened over three decades [@wulf1995; @gholami2024]. Neural networks, with their large weight tensors and uneven data reuse, are especially vulnerable. For this reason, @tbl-bottleneck-diagnostic maps each bottleneck regime to the optimizations that address its dominant term and the changes that leave it untouched.
 
 | **If the workload is...** |               **Dominant term**               | **Optimization that works**                                                                                                                                      | **Optimization that is wasted**  |
 |:--------------------------|:---------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------|
@@ -44,9 +44,9 @@ Many important ML kernels fall on the memory-bound side of the ridge point, espe
 
 : **The Bottleneck Diagnostic**: Before optimizing, identify which iron-law term dominates alongside memory-capacity and energy preconditions. Optimizing the wrong term leaves the dominant bottleneck unchanged and usually yields little or no end-to-end improvement. {#tbl-bottleneck-diagnostic tbl-colwidths="[18,18,37,27]"}
 
-The overhead-bound ($\Latency$) row of @tbl-bottleneck-diagnostic sits outside the two-regime roofline split; for workloads in that row, higher peak FLOP/s or wider memory bandwidth alone does little to shorten execution time. Levers such as kernel fusion, batching, pruning, and lower precision recur across rows because each can shorten a different iron-law term depending on the regime. Kernel fusion, for example, cuts off-chip traffic ($\DataVolume$) when the workload is bandwidth-bound and collapses launch overhead ($\Latency$) when it is overhead-bound.
+The overhead-bound ($\Latency$) row of @tbl-bottleneck-diagnostic sits outside the two-regime roofline split. For workloads in that row, higher peak FLOP/s or wider memory bandwidth alone does little to shorten execution time. Levers such as kernel fusion, batching, pruning, and lower precision recur across rows because each can shorten a different iron-law term depending on the regime. Kernel fusion, for example, cuts off-chip traffic ($\DataVolume$) when the workload is bandwidth-bound and collapses launch overhead ($\Latency$) when it is overhead-bound.
 
-Wall-clock time is only one cost of crossing the memory wall; the energy required to move data off-chip exposes a second constraint. Even when a memory-bound kernel meets its latency target, fetching operands repeatedly from off-chip DRAM can dominate the power budget on both battery-powered devices and data center racks.
+Wall-clock time is only one cost of crossing the memory wall. The energy required to move data off-chip is a second constraint. Even when a memory-bound kernel meets its latency target, fetching operands repeatedly from off-chip DRAM can dominate the power budget on both battery-powered devices and data center racks.
 
 ```{python}
 #| echo: false
@@ -91,13 +91,13 @@ class AccessEnergy:
 **Decomposition**: Total workload energy depends jointly on per-event energy and event counts. In the cited 45 nm reference, moving a 32-bit value from DRAM costs hundreds of times as much energy per event as an arithmetic operation, with the exact ratio depending on the operation and its precision [@horowitz2014].
 Here, $\DataVolume$ is bytes moved and $\Operations$ is operations executed. The term $\EnergyPerByteMoved$ denotes the energy per byte moved from DRAM, so one 32-bit access costs `{python} AccessEnergy.access_math`. The term $\EnergyPerOperation$ denotes the energy of one 32-bit floating-point operation in the cited 45 nm technology.
 `{python} AccessEnergy.decomposition_math`
-This two-term decomposition models dynamic switching energy at the off-chip DRAM and arithmetic boundary; it excludes on-chip SRAM or register-file transfers, host overhead, and idle-baseline or static leakage power integrated over execution time.
+This two-term decomposition models dynamic switching energy at the off-chip DRAM and arithmetic boundary. It excludes on-chip SRAM or register-file transfers, host overhead, and idle-baseline or static leakage power integrated over execution time.
 
-**Implication**: When memory movement dominates workload energy, optimization strategies should prioritize kernel fusion (avoiding intermediate off-chip traffic), on-chip tiling and data reuse, and quantization (reducing both data size and per-operation arithmetic energy on supporting hardware); when computation dominates, reducing operation counts and improving arithmetic kernels remain central.
+**Implication**: When memory movement dominates workload energy, optimization strategies should prioritize kernel fusion (avoiding intermediate off-chip traffic), on-chip tiling and data reuse, and quantization (reducing both data size and per-operation arithmetic energy on supporting hardware). When computation dominates, reducing operation counts and improving arithmetic kernels remain central.
 
 :::
 
-Even with perfect data locality and optimal bottleneck targeting, a final constraint limits how much speedup any optimization can deliver. The introduction stated Amdahl's law for an inference pipeline whose preprocessing and postprocessing capped the gain from a faster model, and later chapters applied it case by case, to data-ingestion workers and to the work in a training step that cannot be divided among accelerators. Stated as a principle, it bounds every optimization in this part.
+Even with perfect data locality and optimal bottleneck targeting, a final constraint limits how much speedup any optimization can deliver. The introduction stated Amdahl's law for an inference pipeline whose preprocessing and postprocessing capped the gain from a faster model. Later chapters applied it case by case, to data-ingestion workers and to the work in a training step that cannot be divided among accelerators. Stated as a principle, it bounds every optimization in this part.
 
 ```{python}
 #| echo: false
@@ -112,7 +112,7 @@ Even with perfect data locality and optimal bottleneck targeting, a final constr
 # │ How:     Evaluate Amdahl's law at the stated gain and at infinite gain.
 # └─────────────────────────────────────────────────────────────────────────────
 from math import isclose
-from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_percent
 from mlsysim.physics import calc_amdahls_speedup
 
 class AcceleratorSpeedup:
@@ -131,6 +131,8 @@ class AcceleratorSpeedup:
     check(isclose(ceiling, 20), "Prose: unchanged work caps speedup at 20 times")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fraction_pct_str = fmt_percent(fraction, precision=0, style="prose")
+    gain_mult_str = fmt_multiple(gain, precision=0)
     speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)
     ceiling_mult_str = fmt_multiple(ceiling, precision=0, commas=True)
 ```
@@ -138,11 +140,11 @@ class AcceleratorSpeedup:
 ::: {#pri-amdahl .callout-principle title="Amdahl's law"}
 
 **Bound**: The maximum speedup of a system is limited by the fraction of the workload that cannot be accelerated [@amdahl1967].
-Here, $\ParallelFraction$ is the fraction of baseline execution time accelerated and $\AcceleratedFractionSpeedup$ is that fraction's speedup, either an accelerator's gain $\AcceleratorGain$ or, with ideal linear scaling, a worker count $\WorkerCount$. The fixed-work model applies to sequential (non-overlapped) stages and assumes the remaining fraction is unchanged and the acceleration introduces no additional overhead; overlapped or pipelined stages instead follow the slower stage's bottleneck bound.
+Here, $\ParallelFraction$ is the fraction of baseline execution time accelerated and $\AcceleratedFractionSpeedup$ is that fraction's speedup, either an accelerator's gain $\AcceleratorGain$ or, with ideal linear scaling, a worker count $\WorkerCount$. The fixed-work model applies to sequential (non-overlapped) stages. It assumes that the remaining fraction is unchanged and that the acceleration introduces no additional overhead. Overlapped or pipelined stages instead follow the slower stage's bottleneck bound.
 $$ \text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}} $$
 
-**Implication**: If the part of a workload taking 95 percent of baseline execution time runs 100$\times$ faster on an accelerator, the total system speedup is only about `{python} AcceleratorSpeedup.speedup_mult_str`, and no accelerator, however fast, can push it past `{python} AcceleratorSpeedup.ceiling_mult_str`. This explains *why* data loading and preprocessing often become the ultimate bottlenecks in highly optimized systems.
+**Implication**: If the part of a workload taking `{python} AcceleratorSpeedup.fraction_pct_str` of baseline execution time runs `{python} AcceleratorSpeedup.gain_mult_str` faster on an accelerator, the total system speedup is only about `{python} AcceleratorSpeedup.speedup_mult_str`, and no accelerator, however fast, can push it past `{python} AcceleratorSpeedup.ceiling_mult_str`. This explains *why* data loading and preprocessing often become the ultimate bottlenecks in highly optimized systems.
 
 :::
 
-Part III applies these principles across the three multiplicative factors of the iron law, in the order the D·A·M taxonomy suggests (@sec-appdx-dam-taxonomy gives the full diagnostic framework). On the data axis, @sec-data-selection asks first whether fewer samples can achieve the target quality ($\text{Samples/Task}$). Where algorithm meets machine, @sec-model-compression asks whether each sample's pass can use fewer operations or fewer bits per value ($\text{FLOPs/Sample}$ and $\DataVolume$). On the machine axis, @sec-hardware-acceleration asks how to execute each remaining operation in less time ($\text{Seconds/FLOP}$). Each chapter ends with a favorable local number (a smaller dataset, a smaller model, or a kernel pushed close to its roofline ceiling), and @sec-benchmarking closes the loop by testing whether those predicted savings survive end-to-end execution without violating quality constraints.
+Part III applies these principles across the three multiplicative factors of the iron law, in the order the D·A·M taxonomy suggests (@sec-appdx-dam-taxonomy gives the full diagnostic framework). On the data axis, @sec-data-selection asks first whether fewer samples can achieve the target quality ($\text{Samples/Task}$). Where algorithm meets machine, @sec-model-compression asks whether each sample's pass can use fewer operations or fewer bits per value ($\text{FLOPs/Sample}$ and $\DataVolume$). On the machine axis, @sec-hardware-acceleration asks how to execute each remaining operation in less time ($\text{Seconds/FLOP}$). A team can count the examples it removes from the training set and the bytes it saves by compressing the model, and the roofline bounds each kernel's throughput. The team rejects a subset that leaves too few examples of a rare case, a model that fails a quality test, or a machine that misses a deadline. The tests in @sec-benchmarking show which savings hold for the whole workload.

@@ -4,8 +4,9 @@
 -- A chapter states its outline in comments that only authors read:
 --
 --   <!-- # SECTION CONTRACT
---   Job:
---     Turn the work of a run into time, energy, and cost.
+--   Question: >-
+--     What determines the time, energy, and rental cost of a planned run?
+--   ...
 --   -->
 --
 -- Pandoc copies HTML comments into web pages and EPUB files. This filter
@@ -15,7 +16,7 @@
 -- =============================================================================
 
 local function is_contract(text)
-  -- The marker fills its line, as binder/cli/core/contract_blocks.py requires.
+  -- The marker fills its line, as binder/topics/contracts/blocks.py requires.
   return text:match("^%s*<!%-%- # CHAPTER CONTRACT[ \t]*\r?\n")
     or text:match("^%s*<!%-%- # SECTION CONTRACT[ \t]*\r?\n")
 end

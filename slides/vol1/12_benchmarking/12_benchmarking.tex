@@ -30,6 +30,10 @@
 \usetikzlibrary{arrows.meta,positioning,calc}
 \graphicspath{{images/}}
 \setcounter{mlsystotalsections}{4}
+\mlsysroadmapitem{The Gap}{What does a benchmark number leave out?}
+\mlsysroadmapitem{Granularity}{How much of the system\\should a benchmark time?}
+\mlsysroadmapitem{Suites}{Why does one chip report\\many different numbers?}
+\mlsysroadmapitem{Power and Heat}{What does a watt measure?}
 
 \title{Benchmarking, Part 1}
 \author{Vijay Janapa Reddi}
@@ -52,7 +56,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  The last two lectures reasoned about how fast a chip could run. Today we turn to performance numbers that someone else has measured, and ask whether such a number will hold where our own system is deployed. A benchmark can tell us, but only when it says how the measurement was made. Today we build up four conditions that a number must state. They are the load and the statistic, the boundary of what was timed, the scenario in which requests arrive, and the power boundary with its heat. Lecture 12b adds two more, the noise in the measurement and the quality of the model.
+  The last two lectures reasoned about how fast a chip could run. Today we turn to performance numbers that someone else has measured, and ask whether such a number will hold where our own system is deployed. A benchmark can tell us, but only when it says how the measurement was made. Today we build up four conditions that a number must state. They are the load and the statistic, the boundary of what was timed, the scenario in which requests arrive, and the power boundary and the chip's temperature. The power boundary tells us which parts the meter covers. Lecture 12b adds two more, the noise in the measurement and the quality of the model.
 }
 \mlsystitle{Benchmarking, Part~1}{A benchmark answers one question under stated conditions; a number means something only with its load, its boundary, its scenario, and its power and thermal state.}{cover_benchmarking_blueprint.png}
 
@@ -79,12 +83,12 @@
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
       \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{recall_roof_step1.pdf}\\[0.1cm]
-      {\footnotesize\textbf{Lecture 11:} ResNet-50 convolutions sit right of the ridge, so training should be compute bound.}
+      {\footnotesize\textbf{Lecture 11:} ResNet-50's stage-3 convolution sits right of the ridge, so it should be compute bound.}
     \end{column}
     \begin{column}{0.48\textwidth}
       \begin{mlsyscard}{mlsysaccent}
         \textbf{Lecture 10b: accept a compressed model only against preset criteria}\\[0.1cm]
-        Accuracy loss under 1 point\\
+        Top-1 accuracy at least 75.5\%\\
         Calibration error: \textcolor{RedLine}{\textbf{how is it measured?}}\\
         Latency on the target device
       \end{mlsyscard}
@@ -93,9 +97,9 @@
   \mlsyscredit{Roofline position after Hardware Acceleration (H100 ridge about 295 FLOP/byte); point placed for illustration.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Datasheets are not the only source of numbers that nobody has tested. Our own recent lectures produced two. One was a prediction that arithmetic, and not memory, limits ResNet-50's convolutions on an H100, which we now apply to training. The other was a list of criteria for accepting a compressed model. Try to recall what each one said, and which criterion we named without saying how to measure it.
+    Datasheets are not the only source of numbers that nobody has tested. Our own recent lectures produced two. One was a prediction about ResNet-50, our image classifier, on an NVIDIA H100 accelerator. We predicted that arithmetic would limit convolutions above the ridge. The other was a list of criteria for accepting a compressed model. Try to recall what each one said, and which criterion we named without saying how to measure it.
 
-    \notecue{Check}{Lecture 11 placed ResNet-50's convolutions to the right of the ridge on the roofline. There the arithmetic units set the limit and memory does not, so training should be compute bound. Section 2 compares that ceiling with a real training run. Lecture 10b would not accept a quantized model without checking its calibration error, which is how far the model's confidence differs from how often it is right. Accuracy and latency come to mind first because they are familiar, so calibration is the check that people forget. We never said how to compute it, and Lecture 12b does.}
+    \notecue{Check}{Lecture 11 placed ResNet-50's stage-3 3 by 3 convolution at batch 32 in FP16 to the right of the ridge on the roofline. There the arithmetic units set the limit and memory does not, so this convolution should be compute bound. Section 2 uses the H100's peak arithmetic rate to estimate how many images it could train on per second, then compares that estimate with a real training run. Lecture 10b would not accept a quantized model without checking its calibration error, which is how far the model's confidence differs from how often it is right. Accuracy and latency come to mind first because they are familiar, so calibration is the check that people forget. We never said how to compute it, and Lecture 12b does.}
   }
 \end{frame}
 
@@ -123,7 +127,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The first section asks what is missing from a bare number. We start with latency, where a single average can hide the slowest responses. We then look at claims about throughput, and finally at test programs that miss part of the time they were written to measure.
 }
-\mlsysdivider{What does a benchmark number leave out?}{Benchmarking, \S12.1, \S12.7.2}
+\mlsysdivider{What does a benchmark number leave out?}{\bookref{sec-benchmarking-machine-learning-benchmarking-framework-70b8}, \booksec{sec-benchmarking-inference-metrics-78d4}}
 \section{The Gap}
 
 \begin{frame}{One server's p99 is 10 ms; the whole request's is 140 ms}
@@ -136,7 +140,7 @@
     \mlsysnotemeta{3.5 min}{Core}%
     Suppose a service reports that a typical response takes 1 ms. That says nothing about the slowest responses, which users also see, so we report percentiles. Half of all requests finish within the median, or p50, and 99 percent finish within the p99. These bars come from a Google service in which one root server sends each request to many other servers and waits for all of them. A single server has a p99 of 10 ms. For the whole request, even the median is 40 ms, and the p99 is 140 ms. The servers are the same in both cases. The whole request takes longer because it finishes only when its slowest reply arrives.
 
-    This is why a latency target, called a service-level objective (SLO), names a percentile as well as a time. A service that generates text needs two such targets, one for the time to first token (TTFT) and one for the time per output token (TPOT).
+    This is why a latency target, called a service-level objective (SLO), names a percentile as well as a time. A service that generates text needs two such targets, one for the time from the request to the first token (TTFT) and one for the mean time between successive output tokens (TPOT).
 
     \notecue{Watch for}{The p99 is easy to dismiss as rare. Out of one million requests, 10,000 are slower than the p99.}
   }
@@ -163,7 +167,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     How can servers that are almost always fast produce requests that are so often slow? A small calculation explains it. Each server holds one slice of the data, called a shard, and is slow only 1 percent of the time. One request needs all 100 of them. Before reading on, estimate the fraction of requests that meet at least one slow shard.
 
-    \notecue{Check}{About 63 percent. It is easier to count the requests that escape. One shard is fast with probability 0.99, and all 100 are fast together with probability $0.99^{100}$, about 0.366. The remaining 63 percent wait for a slow shard. Answering 1 percent treats the request as if it visited a single server. The curve climbs early, and 10 shards are enough to slow 9.6 percent of requests. An event that is rare on each server becomes common for the whole request.}
+    \notecue{Check}{About 63 percent. It is easier to count the requests that escape. One shard is fast with probability 0.99, and all 100 are fast together with probability $0.99^{100}$, about 0.366, because independence lets us multiply the probabilities. The remaining 63 percent wait for a slow shard. Answering 1 percent treats the request as if it visited a single server. The curve climbs early, and 10 shards are enough to slow 9.6 percent of requests. An event that is rare on each server becomes common for the whole request.}
 
     \notecue{Watch for}{The calculation assumes that shards are slow independently. When they share a cause, such as a congested network switch, their slow moments overlap and the formula no longer applies.}
   }
@@ -226,12 +230,12 @@
 \begin{frame}{A client that waits for each reply hides a server stall}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.15cm,keepaspectratio]{loop_step}{3}
-  \mlsyscredit{Benchmarking, \S12.3.4 (Figure 2, A Pause Under Two Arrival Policies).}
+  \mlsyscredit{\bookref{sec-benchmarking-benchmark-harness-09ea} (Figure 3, A Pause Under Two Arrival Policies).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Suppose a claim now states every condition. The test program can still hide the truth. Both rows show the same server, which freezes for 500 ms, as a program can when it stops to reclaim unused memory. The closed-loop client at the top sends a request, waits for the reply, and only then sends the next. When the server freezes, this client stops sending too, so it records one slow request.
 
-    The open-loop client below sends on its own schedule. Real users behave this way, because they do not know that the server has frozen. Its requests pile up behind the stall, and 14 of them are slow. The closed-loop client missed 13 of those because it never sent them. This error is called coordinated omission, since the client pauses together with the server it is testing. The remedy is to state the load and to generate it without waiting for replies.
+    The open-loop client below sends on its own schedule. Real users behave this way, because they do not know that the server has frozen. Its requests pile up behind the stall, and 14 of them are slow. Each red mark in the shaded interval shows a request that arrived while the server was frozen. The closed-loop client missed 13 of those because it never sent them. This error is called coordinated omission, since the client pauses together with the server it is testing. The remedy is to state the load and to generate it without waiting for replies.
   }
 \end{frame}
 
@@ -263,7 +267,7 @@ with synchronize: 76.525 ms
   \begin{minipage}{\textwidth}\centering
     \mlsyssteps[width=0.96\textwidth,height=2.85cm,keepaspectratio]{async_step}{3}%
   \end{minipage}
-  \mlsyscredit{Run here: python3 images/timer\_demo.py (torch 2.13.0, MPS, Apple M5 Max). Benchmarking, \S12.3.4 (Figure 1, Timing Across an Asynchronous Boundary) and Systems Perspective 12.2.}
+  \mlsyscredit{Run here: python3 images/timer\_demo.py (torch 2.13.0, MPS, Apple M5 Max). \bookref{sec-benchmarking-benchmark-harness-09ea} (Figure 2, Timing Across an Asynchronous Boundary) and Systems Perspective 12.2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     A clock can mislead us just as a client can. Lecture 7 showed that a GPU call returns to Python as soon as the work is placed in a queue. The first timer in this script stops at that moment. It reports 0.175 ms, which is the time to request the matrix multiplication and not the time to do it. The second timer calls \texttt{synchronize} before it stops, so Python waits until the GPU has finished. Now it reads 76.525 ms, 437 times longer. In the diagram, the green span covers the request, the orange span covers the work on the GPU, and the blue span covers everything the host waits for. On an NVIDIA GPU the call is \texttt{torch.cuda.synchronize()}. The full script also runs the multiplication a few times before timing it, because the first runs include one-time costs such as memory allocation.
@@ -279,7 +283,7 @@ with synchronize: 76.525 ms
   \mlsysnotemeta{0.5 min}{Core}%
   The matrix multiplication we just timed was one small piece of work on one chip, and users wait for much more than that. This section asks how much of the system to put inside the timer. That is the second condition, the timed boundary, and it decides which bottlenecks a benchmark can see.
 }
-\mlsysdivider{How much of the system\\should a benchmark time?}{Benchmarking, \S12.4}
+\mlsysdivider{How much of the system\\should a benchmark time?}{\bookref{sec-benchmarking-benchmarking-granularity-3855}}
 \section{Granularity}
 
 \begin{frame}{Timing more of the system exposes bottlenecks off the chip}
@@ -295,7 +299,15 @@ with synchronize: 76.525 ms
     \mlsysnotemeta{2 min}{Core}%
     The crimson box marks what the timer covers, and it can be drawn at four widths. The narrowest is a micro benchmark, which times one kernel, such as the matrix multiplication (GEMM) from the last section. It helps the engineer who tunes that kernel. A macro benchmark times the whole model. The next width adds the work around the model, such as decoding an image. The widest adds the network and storage, so it covers everything a user waits for.
 
-    The example on the right shows why the width matters. The model takes 10 ms of a 50 ms request. Making the model 3 times faster saves about 7 ms, so the user sees an improvement of only 1.2 times. A narrow benchmark would report the 3, and a wide one would report the 1.2. Both are correct, but only the second says whether a faster chip will help this service.
+    The example on the right shows why the width matters. The model takes 10 ms of a 50 ms request. Making the model 3 times faster saves about 7 ms, so the user sees an improvement of only 1.2 times.
+
+    \notecue{Work it out}{The stages run in sequence, and only the model time changes.
+    \[\begin{gathered}% calc: request-speedup
+      \text{request speedup} = \text{original time} / (\text{other time} + \text{model time} / \text{model speedup})\\
+      50 / (50 - 10 + 10 / 3) \approx 50\ \text{ms} / 43.33\ \text{ms} \approx 1.15
+    \end{gathered}\]}
+
+    A narrow benchmark would report the 3, and a wide one would report the 1.2. Both are correct, but only the second says whether a faster chip will help this service.
   }
 \end{frame}
 
@@ -312,7 +324,7 @@ with synchronize: 76.525 ms
     \mlsysnotemeta{3.5 min}{Core}%
     Lecture 11 gave us the H100's peak rate, and from it we can work out a ceiling for training ResNet-50 and test it. Training on one image takes 24.6 billion floating-point operations, three times the forward pass. At its peak the chip performs 989 trillion per second. Dividing gives a ceiling of about 40,200 images per second. Before reading on, predict how close a real training run came.
 
-    \notecue{Check}{The answer is C, about 5,000 images per second for each GPU, 8 times below the ceiling. Choice A assumes that a compute-bound layer runs at the peak. Compute bound means only that arithmetic, and not memory, sets the upper limit. Model FLOPs utilization, or MFU, is the share of the peak that the model's arithmetic uses, and here it is 12.4 percent. The gap has several possible causes. Convolution kernels can run below peak, normalization layers spend time moving data, and the GPU can wait for decoded images or for other GPUs.}
+    \notecue{Check}{The answer is C, about 5,000 images per second for each GPU, 8 times below the ceiling. Choice A assumes that a compute-bound layer runs at the peak. Compute bound means only that arithmetic, and not memory, sets the upper limit. Model FLOPs utilization, or MFU, is the share of peak used by the model's arithmetic. Multiplying 5,000 by 24.6 billion gives 123 trillion operations per second, or 12.4 percent of 989 trillion. The gap has several possible causes. Convolution kernels can run below peak, normalization layers spend time moving data, and the GPU can wait for decoded images or for other GPUs.}
 
     \notecue{Watch for}{The gap shows that time is lost, not where. It does not yet justify any particular fix.}
 
@@ -341,7 +353,7 @@ with synchronize: 76.525 ms
   \mlsyscredit{Run here: python3 images/profile\_step.py (torch 2.13.0, torchvision 0.28.0; CPU of an Apple M5 Max; 3 warm-up steps). Shares (derived).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    The tool for finding lost time is a profiler, which records how long each operator runs. This table covers one training step of ResNet-50. Self CPU is the time spent inside an operator itself, without the operators it calls. The two red rows are the forward and backward convolutions, which together take 92.0 percent of the step. Batch normalization, in blue, takes 4.8 percent. This profile was recorded on a CPU. Decide whether it can explain why the H100 ran 8 times below its ceiling.
+    The tool for finding lost time is a profiler, which records how long each operator runs. This table covers one training step of ResNet-50. Self CPU is the time spent inside an operator itself, without the operators it calls. The two red rows are the forward and backward convolutions. Adding their Self CPU percentages gives 92.0 percent of total Self CPU time. Batch normalization, in blue, takes 4.8 percent. This profile was recorded on a CPU. Decide whether it can explain why the H100 ran 8 times below its ceiling.
 
     \notecue{Check}{It cannot. An H100 speeds up some operators more than others, so the shares would change there. The table also has no row for waiting on decoded images or on other GPUs, and both are possible causes of the gap. It is natural to carry the 92 percent over, because the model is the same. The time, however, depends on the hardware as much as on the model. Only a profile taken on the H100 can show where its time goes.}
   }
@@ -360,12 +372,17 @@ with synchronize: 76.525 ms
       {\scriptsize One night frame it must classify}
     \end{column}
   \end{columns}
-  \mlsyscredit{Chart: Benchmarking, Lighthouse 12.2 and Example 12.3 (illustrative composite). Photos: Hustvedt, CC BY-SA 3.0; Dodro (badger, r\'{\i}o Sar), CC BY 4.0; Wikimedia Commons.}
+  \mlsyscredit{Chart: Benchmarking, Lighthouse 12.2 and Example 12.2 (illustrative composite). Photos: Hustvedt, CC BY-SA 3.0; Dodro (badger, r\'{\i}o Sar), CC BY 4.0; Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
     A speedup shrinks when the timer covers more, and the camera trap shows it on a complete device. Its numbers here are illustrative. The left panel times the model alone. Quantizing to INT8 on the host CPU brings 50 ms down to 15 ms, and moving to an INT8 accelerator brings it to 2 ms. The accelerator should be compared with the 15 ms, because quantization had already earned the rest. That makes it 7.5 times faster.
 
-    The middle panel times the whole frame. Both paths must prepare the image on the CPU, and the accelerator path must also copy the data across. The totals become 18 ms and 6 ms, so the frame finishes only 3 times sooner. This is Amdahl's law from Lecture 11. The part we did not speed up now takes most of the time.
+    The middle panel times the whole frame. Both paths must prepare the image on the CPU, and the accelerator path must also copy the data across. The totals become 18 ms and 6 ms when we add the hatched portions for preparation and copying to the model times, so the frame finishes only 3 times sooner. This is Amdahl's law from Lecture 11. The part we did not speed up now takes most of the time.
+
+    \notecue{Work it out}{Multiply active power by model time.
+    \[\begin{gathered}% calc: active-energy
+      \text{host: } 0.6\ \text{W} \times 15\ \text{ms} = 9\ \text{mJ} \quad \text{accelerator: } 2.5\ \text{W} \times 2\ \text{ms} = 5\ \text{mJ}
+    \end{gathered}\]}
 
     \notecue{Watch for}{The energy bars count only the chip that is running the model. They leave out image preparation and idle power, so they do not predict battery life.}
   }
@@ -377,7 +394,7 @@ with synchronize: 76.525 ms
   \mlsyscredit{Measured: Lee et al., ``On-Device Neural Net Inference with Mobile GPUs,'' 2019, Tables 4 and 5, Figure 7 (10 warm-up runs skipped, mean of 100).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Even when the device and the boundary stay fixed, the number can move, because the software is inside the boundary too. In 2019 Lee and colleagues timed one small model, MobileNet v1, on two phones. The three orange bars are the same model on the same iPhone. TensorFlow Lite takes 2.3 ms, and Apple's Core ML takes 7.1 ms, about 3 times longer. The two blue bars keep the framework and change the processor on a Pixel 3, where the GPU is about 4 times faster than the CPU. A latency claim that names only the phone could mean any of these bars, so it has to name the framework and the processor as well.
+    Even when the device and the boundary stay fixed, the number can move, because the software is inside the boundary too. In 2019 Lee and colleagues timed one small photo classifier, MobileNet v1, on two phones. The three orange bars are the same model on the same iPhone. TensorFlow Lite takes 2.3 ms, and Apple's Core ML takes 7.1 ms, about 3 times longer. The two blue bars keep the framework and change the processor on a Pixel 3, where the GPU is about 4 times faster than the CPU. A latency claim that names only the phone could mean any of these bars, so it has to name the framework and the processor as well.
 
     That completes the second condition. A wider timer reveals costs that a narrow one cannot see, and the software is part of what every timer measures.
   }
@@ -390,7 +407,7 @@ with synchronize: 76.525 ms
   \mlsysnotemeta{0.5 min}{Core}%
   A number depends on the percentile, the boundary, and the software. If every vendor chooses these freely, no two numbers can be compared. Benchmark suites fix the choices in advance. Their rules also bring in our third condition, the scenario, which describes how requests arrive.
 }
-\mlsysdivider{Why does one chip report\\many different numbers?}{Benchmarking, \S12.5, \S12.6, \S12.7.3}
+\mlsysdivider{Why does one chip report\\many different numbers?}{\bookref{sec-benchmarking-system-benchmarking-suites-e946}, \booksec{sec-benchmarking-training-benchmarks-96da}, \booksec{sec-benchmarking-inference-benchmarks-2c1f}}
 \section{Suites}
 
 \begin{frame}{Each benchmark era closed a loophole the last one left}
@@ -422,10 +439,10 @@ with synchronize: 76.525 ms
         \end{mlsyscard}
       \end{column}
     \end{columns}}
-  \mlsyscredit{Benchmarking, Table 9 and \S12.5.4, \S12.6.2.}
+  \mlsyscredit{Benchmarking, Table 9 and \booksec{sec-benchmarking-communitydriven-standardization-5c56}, \booksec{sec-benchmarking-training-metrics-0f1a}.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    The rules in today's suites each answer a weakness in an earlier benchmark. Whetstone, from 1976, ran synthetic loops, and compilers could be tuned to those loops without helping real programs. LINPACK timed the solution of dense linear systems, so it said little about the rest of a machine. SPEC CPU answered both problems in 1989 by running complete applications. In 2007, SPEC Power and the Green500 list added the energy that performance costs.
+    The rules in today's suites each answer a weakness in an earlier benchmark. Whetstone, from 1976, repeated a fixed mix of scientific operations in loops, and compilers could be tuned to those loops without helping real programs. LINPACK timed the solution of dense linear systems, so it said little about the rest of a machine. SPEC CPU answered both problems in 1989 by running complete applications. In 2007, SPEC Power and the Green500 list added the energy that performance costs.
 
     MLPerf began in 2018 and applied these lessons to machine learning. It also had to deal with something new, because a model can be made faster by letting it become less accurate. MLPerf therefore sets the quality a result must reach. Its Closed division fixes the model as well, so the comparison is between systems. Its Open division lets the model change, so the comparison is between whole solutions.
   }
@@ -438,7 +455,7 @@ with synchronize: 76.525 ms
   \mlsyscredit{MLPerf Training v4.0, NVIDIA Eos (8$\times$ H100), ResNet-50 result\_0 (eval\_accuracy, every 4 epochs). Benchmarking, equation 1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    A training benchmark has to say when training is finished. Processing images quickly is not enough, because a system can do that and still learn slowly. MLPerf stops the clock when the model first reaches a set accuracy, which for ResNet-50 is 75.9 percent. The measure is called time to quality.
+    A training benchmark has to say when training is finished. Processing images quickly is not enough, because a system can do that and still learn slowly. MLPerf stops the clock when the model first reaches a set accuracy on the validation data, which for ResNet-50 is 75.9 percent. An image counts as correct when the model's most likely class matches its label. The measure is called time to quality.
 
     The curve is one real run on eight H100s in NVIDIA's Eos cluster, and each dot is an accuracy check made every four epochs. Accuracy rises quickly at first and then flattens. At 11.8 minutes the model has 74.9 percent, which does not count. It reaches the target at 13.31 minutes, and that is the time of this run.
 
@@ -465,17 +482,17 @@ with synchronize: 76.525 ms
     \mlsysnotemeta{3.5 min}{Optional}%
     That run used eight GPUs. A team that wants its model sooner can add more, and MLPerf shows what they buy. The published score for one Eos node is 13.33 minutes, which differs slightly from the last slide because it combines several runs. Now train on eight nodes, or 64 GPUs, with the same total batch and the same number of epochs. Predict the time before reading on.
 
-    \notecue{Check}{The answer is B, about 2.5 minutes. Eight times the GPUs made training 5.3 times faster, which is 66 percent of a perfect speedup. Choice A is the perfect speedup, and it leaves out communication. The GPUs must combine their gradients at every step, and now they do so across nodes. Each GPU also has fewer images to work on, 50 instead of 400, so the time spent communicating counts for more. Choice C would mean that scaling had nearly stopped, and it has not. Whether 64 GPUs are worth buying depends on how much the shorter wait is worth to the team.}
+    \notecue{Check}{The answer is B, about 2.5 minutes. Eight times the GPUs made training 5.3 times faster, which is 66 percent of a perfect speedup. The speedup is 13.33 minutes divided by the published 2.52 minutes. Choice A is the perfect speedup, and it leaves out communication. The GPUs must combine their gradients at every step, and now they do so across nodes. Each GPU also has fewer images to work on, 50 instead of 400, so the time spent communicating counts for more. Choice C would mean that scaling had nearly stopped, and it has not. Whether 64 GPUs are worth buying depends on how much the shorter wait is worth to the team.}
   }
 \end{frame}
 
 \begin{frame}{Four scenarios ask four questions of the same chip}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{scen_step}{4}
-  \mlsyscredit{MLPerf Inference rules (mlcommons/inference\_policies); Benchmarking, \S12.5.4 and Table 10.}
+  \mlsyscredit{MLPerf Inference rules (mlcommons/inference\_policies); \bookref{sec-benchmarking-communitydriven-standardization-5c56} and Table 10.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    A training run ends, so it can be judged by when it finishes. An inference service keeps receiving requests, so its benchmark must say how they arrive. MLPerf Inference defines four patterns, drawn here along a time axis. In SingleStream, each query waits for the one before it, as when a phone classifies one photo at a time. MultiStream sends eight samples together, like the cameras around a car. Both are scored by latency.
+    A training run ends, so it can be judged by when it finishes. An inference service keeps receiving requests, so its benchmark must say how they arrive. MLPerf Inference defines four patterns, drawn here along a time axis. In SingleStream, each query waits for the one before it, as when a phone classifies one photo at a time. MultiStream sends eight samples together, like the cameras around a car. Both are scored by latency. SingleStream reports the p90 for one sample, while MultiStream reports the p99 for the time to finish all eight.
 
     In Server, queries arrive at random, independent moments, a pattern called Poisson arrivals. This is how requests reach a web service. The score is the highest rate the system can sustain while its p99 latency stays under a bound. In Offline, all the data is present at the start, like a photo archive processed overnight, and only throughput counts. Each pattern gives the chip a different chance to work on many samples at once, so the same chip can earn four different numbers.
   }
@@ -501,9 +518,9 @@ with synchronize: 76.525 ms
   \mlsyscredit{MLCommons, MLPerf Inference v5.0, closed, ResNet-50, IDs 5.0-0032 (GATEOverflow), 5.0-0010 (Cisco), 5.0-0065 (Quanta). 3,550/s = 1 / 0.2817 ms (derived). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    How much can the scenario alone change the number? Here is one consumer GPU, an NVIDIA RTX 4090, running one model at one precision. In SingleStream it answers a query in 0.28 ms. Repeated without a pause, that would be about 3,550 images per second. Predict its rate in Offline, where all the images are available at once.
+    How much can the scenario alone change the number? Here is one consumer GPU, an NVIDIA RTX 4090, running one model at one precision. In SingleStream its p90 latency is 0.28 ms. If every query took 0.2817 ms, the rate would be about 3,550 images per second. Predict its rate in Offline, where all the images are available at once.
 
-    \notecue{Check}{The answer is C. The GPU reaches 44,411 images per second, 12.5 times the one-at-a-time rate. Choice A divides one second by the latency, which assumes that a single image keeps the whole GPU busy. It does not, and a batch fills the idle units. The panel on the right shows what a latency limit costs. Two servers with eight H100s each perform almost equally in Offline. Under Server's random arrivals and bounded p99, one loses 9 percent of its rate and the other loses 18 percent. The GPUs are the same, so the difference comes from the system and software around them.}
+    \notecue{Check}{The answer is C. The GPU reaches 44,411 images per second, 12.5 times that estimate. Choice A assumes that making all the images available at once leaves the rate unchanged. A single image leaves some units idle, and a batch puts them to work. The panel on the right shows what a latency limit costs. Two servers with eight H100s each perform almost equally in Offline. Under Server's random arrivals and bounded p99, one loses 9 percent of its rate and the other loses 18 percent. The limit can force smaller batches. The GPUs are the same, so the difference comes from the system and software around them.}
 
     \notecue{Watch for}{An Offline score sets no limit on latency, so it overstates how many requests a web service can handle.}
   }
@@ -556,13 +573,13 @@ min_duration (ms): 600000
   \mlsysnotemeta{0.5 min}{Core}%
   The datasheet claimed half a watt, and we have not asked what that figure covers. This section adds the fourth condition. A power number depends on which parts are measured, how hot the chip has become, how fast its clock runs, and how much of the time it is working.
 }
-\mlsysdivider{What does a watt measure?}{Benchmarking, \S12.8, \S12.7.4}
+\mlsysdivider{What does a watt measure?}{\bookref{sec-benchmarking-power-measurement-techniques-bcc2}, \booksec{sec-benchmarking-mobile-edge-benchmarks-fd4f}}
 \section{Power and Heat}
 
 \begin{frame}{MLPerf draws the power boundary in three places}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.7cm,keepaspectratio]{powerbound_step}{4}
-  \mlsyscredit{Benchmarking, \S12.8.1 and Figure 11 (after Tschand et al., ``MLPerf Power,'' HPCA 2025).}
+  \mlsyscredit{\bookref{sec-benchmarking-power-measurement-boundaries-982c} and Figure 11 (after Tschand et al., ``MLPerf Power,'' HPCA 2025).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     A power meter has to be attached somewhere, and it cannot count what lies beyond that point. MLPerf Power, the set of rules for measuring energy in MLPerf, uses three places. For tiny devices, the meter sits on the direct-current (DC) supply of the chip and counts the cores, the on-chip memory, and the power manager. For inference, it covers the whole server, including the host CPU, the memory, and the fans. An accelerator cannot work without those parts, so quoting the power of the card alone is not allowed. For training, the boundary covers all the compute nodes and the switches at the top of each rack.
@@ -577,7 +594,7 @@ min_duration (ms): 600000
   \mlsyssteps[width=0.92\textwidth,height=3.6cm,keepaspectratio]{boundary_step}{2}\\[0.04cm]
   \begin{minipage}[c]{1.9cm}\centering\safeimg[width=\linewidth,height=2.15cm,keepaspectratio]{kill_a_watt.jpg}\end{minipage}\hspace{0.5cm}%
   \begin{minipage}[c]{9.4cm}\raggedright\small A plug meter reads the wall: the whole-node boundary.\\ A server-plug figure still leaves out the facility.\end{minipage}
-  \mlsyscredit{Measured: Elsworth et al. 2025 (Google, median Gemini text prompt), as reported in Benchmarking, \S12.8.1. Photo: Porkrind, CC BY-SA 3.0, Wikimedia Commons.}
+  \mlsyscredit{Measured: Elsworth et al. 2025 (Google, median Gemini text prompt), as reported in \bookref{sec-benchmarking-power-measurement-boundaries-982c}. Photo: Porkrind, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     How much difference does the boundary make? Google measured the energy of a typical text prompt to Gemini, and we met the total in Lecture 0. Counting only the accelerators at work gives 0.14 Wh. Counting the whole service gives 0.24 Wh, which is 1.7 times as much for the same prompt. The added energy goes to the CPUs and memory that feed the accelerators, to machines kept idle for sudden demand, and to cooling and power conversion.
@@ -632,7 +649,7 @@ min_duration (ms): 600000
     \mlsysnotemeta{2.5 min}{Optional}%
     A chip that never overheats can still have more than one energy figure. The two green bars are the same chip, the Syntiant NDP9120, running the same small vision model. At the faster clock it finishes 3.1 times sooner, but each inference costs 97 microjoules instead of 72. The reason is voltage. A faster clock needs a higher voltage, and as Lecture 11 showed, the energy of switching a circuit grows with the square of its voltage. An energy figure must therefore state the clock and voltage at which it was taken.
 
-    The gray bars show the same task on three general-purpose microcontrollers. The axis is logarithmic, so the differences are larger than they look. The longest bar is 54 times the shortest.
+    The gray bars show the same task on three general-purpose microcontrollers. The axis is logarithmic, so equal distances mark equal ratios of energy. The longest bar is 54 times the shortest.
   }
 \end{frame}
 
@@ -657,12 +674,17 @@ min_duration (ms): 600000
   \end{columns}\vspace{0.04cm}
   \centering
   \uncover<4->{\safeimg[width=0.98\textwidth,height=1.35cm,keepaspectratio]{duty.pdf}}
-  \mlsyscredit{Benchmarking, \S12.8.2 (DS-CNN keyword spotting on an ESP32-S3-class board); arithmetic (derived). Photo: VectorVoyager, CC BY-SA 4.0, Wikimedia Commons.}
+  \mlsyscredit{\bookref{sec-benchmarking-battery-thermal-benchmarking-79dd} (DS-CNN keyword spotting on an ESP32-S3-class board); arithmetic (derived). Photo: VectorVoyager, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     The energy of one inference does not tell us how long a battery lasts. Consider a device that listens for a wake word. Once a second it runs a small network for 8.3 ms and draws 0.4 W. For the rest of the second it waits and draws 50 mW. Estimate the average power, and then the share of it spent waiting.
 
-    \notecue{Check}{The average is 52.9 mW, and 94 percent of it is spent waiting. The device works for less than 1 percent of each second, a fraction called its duty cycle. The 400 mW of active power therefore adds only 3.3 mW to the average, while the 50 mW of idle power counts almost in full. Many people would try to improve the inference first, because 400 is much larger than 50. Halving its energy would save only about 3 percent of the power. Here the battery lasts longer if the idle power falls. The balance changes when the device is active more than about 11 percent of the time, and for continuous video the inference dominates.}
+    \notecue{Work it out}{At the crossover, the device uses equal energy in the two intervals, each at constant power.
+    \[\begin{gathered}% calc: duty-crossover
+      d = P_{\text{idle}} / (P_{\text{active}} + P_{\text{idle}}) = 50 / (400 + 50) \approx 11.1\%
+    \end{gathered}\]}
+
+    \notecue{Check}{The average is 52.9 mW, and 94 percent of it is spent waiting. The device works for less than 1 percent of each second, a fraction called its duty cycle. The 400 mW of active power therefore adds only 3.3 mW to the average when multiplied by the duty cycle, while the 50 mW of idle power counts almost in full. Many people would try to improve the inference first, because 400 is much larger than 50. Halving its energy would save only about 3 percent of the power. Here the battery lasts longer if the idle power falls. At the crossover, when the device is active about 11 percent of the time, the active and idle contributions are equal. Above that duty cycle, inference dominates, as it does for continuous video.}
   }
 \end{frame}
 
@@ -703,7 +725,7 @@ min_duration (ms): 600000
 \take{The Gap}{Report the slowest responses under real load, because an average hides them.}{\takepic{\fill[midgray!30] (0.62,0) rectangle (1.5,1);
 \foreach \x in {0.02,0.22,0.42,1.55,1.75,1.95} {\fill[BlueLine] (\x,0.6) rectangle ++(0.14,0.27); \fill[BlueLine] (\x,0.13) rectangle ++(0.14,0.27);}
 \fill[RedLine] (0.62,0.6) rectangle (1.5,0.87);
-\foreach \x in {0.62,0.77,0.92,1.07,1.22,1.37} \fill[RedLine] (\x,0.13) rectangle ++(0.11,0.27);
+\foreach \x in {0.620,0.683,0.746,0.809,0.871,0.934,0.997,1.060,1.123,1.186,1.249,1.311,1.374,1.437} \fill[RedLine] (\x,0.13) rectangle ++(0.047,0.27);
 \node[font=\scriptsize\bfseries,text=RedLine,inner sep=0pt,anchor=west] at (2.22,0.735) {1};
 \node[font=\scriptsize\bfseries,text=RedLine,inner sep=0pt,anchor=west] at (2.22,0.265) {14};}}
 \take{Granularity}{Time everything the user waits for, because a faster chip shortens only its own part.}{\takepic{\fill[midgray!45] (0,0.56) rectangle (2.0,0.94); \fill[OrangeLine] (2.0,0.56) rectangle (2.5,0.94);
@@ -736,7 +758,15 @@ min_duration (ms): 600000
   \end{itemize}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Good rules do not settle every decision, and these three questions have no single answer. The first is about trust. MLPerf audits the results that vendors submit, but the vendors choose what to submit, so a missing result can also be information. The second is about money. The larger system saves 10.8 minutes on this run but uses more GPU time in total, so its value depends on what waiting costs the team. The third applies today's scenarios. Requests to a public API arrive at random moments, and an Offline score says nothing about the slowest replies under that load.
+    Good rules do not settle every decision, and these three questions have no single answer. The first is about trust. MLPerf audits the results that vendors submit, but the vendors choose what to submit, so a missing result can also be information. The second is about money. The larger system saves 10.8 minutes on this run but uses more GPU time in total, so its value depends on what waiting costs the team.
+
+    \notecue{Work it out}{Use each published score as the time all GPUs are occupied and assume the same price per GPU-minute.
+    \[\begin{gathered}% calc: gpu-time
+      \text{GPU time ratio} = (\text{more GPUs} \times \text{shorter time}) / (\text{fewer GPUs} \times \text{longer time})\\
+      (64 \times 2.52) / (8 \times 13.33) = 161.28 / 106.64 \approx 1.51
+    \end{gathered}\]}
+
+    The third applies today's scenarios. Requests to a public API arrive at random moments, and an Offline score says nothing about the slowest replies under that load.
   }
 \end{frame}
 
@@ -744,7 +774,7 @@ min_duration (ms): 600000
   \vspace{-0.12cm}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.0cm}
-    \item \textbf{Explore:} Figures 1 and 2 in \textit{Benchmark harness} (\S12.3.4) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} Figures 2 and 3 in \textit{Benchmark harness} (\booksec{sec-benchmarking-benchmark-harness-09ea}) on mlsysbook.ai/vol1/.
     \item \textbf{Practice:} time one model with a bare host timer, then again with warm-up, a barrier, and 30 runs.
     \item Reddi et al., ``MLPerf Inference Benchmark,'' ISCA 2020; Mattson et al., ``MLPerf Training,'' MLSys 2020.
     \item Dean and Barroso, ``The Tail at Scale,'' CACM 2013; Tschand et al., ``MLPerf Power,'' HPCA 2025.
@@ -755,13 +785,14 @@ min_duration (ms): 600000
 closed/Cisco/results/C885A_H100_SXMx8_TRT/resnet50/Server/performance/run_1/
     mlperf_log_accuracy.json   mlperf_log_detail.txt   mlperf_log_summary.txt
 \end{semiverbatim}
+  \mlsyscredit{Worked calculations: MLSysIM 0.4.1, except where a slide cites another source.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     The surest way to understand these ideas is to measure something yourself. The practice exercise takes about 20 minutes. Time one model with a bare host timer, then again with warm-up runs, a barrier, and 30 runs, and compare the two results. The interactive figures show the same errors we saw today, a client that stops sending and a timer that stops early.
 
     Among the papers, Dean and Barroso explain tail latency. Reddi et al. introduce the four inference scenarios, Mattson et al. cover time to quality, and Tschand et al. cover power. The last item is the public folder that holds the Cisco log we read together.
 
-    \notecue{In the book}{Benchmarking, \S12.1, \S12.5.4, \S12.6, \S12.7.4 to \S12.7.5, \S12.8, \S12.11; Napkin Math 12.1 and 12.2.}
+    \notecue{In the book}{\bookref{sec-benchmarking-machine-learning-benchmarking-framework-70b8}, \booksec{sec-benchmarking-communitydriven-standardization-5c56}, \booksec{sec-benchmarking-training-benchmarks-96da}, \booksec{sec-benchmarking-mobile-edge-benchmarks-fd4f} to \booksec{sec-benchmarking-inference-performance-evaluation-6793}, \booksec{sec-benchmarking-power-measurement-techniques-bcc2}, \booksec{sec-benchmarking-fallacies-pitfalls-9781}; Napkin Math 12.1 and 12.2.}
   }
 \end{frame}
 
@@ -769,7 +800,7 @@ closed/Cisco/results/C885A_H100_SXMx8_TRT/resnet50/Server/performance/run_1/
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} BENCHMARKING, PART 2}}\\[0.5cm]
-      {\Large\bfseries When two eight-H100 servers train ResNet-50 0.8\% apart, how can we tell whether one is faster?}
+      {\Large\bfseries When two eight-H100 servers train ResNet-50 0.8\% apart, how can we tell whether one is faster?\par}
     \end{column}
     \begin{column}{0.50\textwidth}
       \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{next_scores.pdf}

@@ -116,9 +116,9 @@
             : `Total spend ${fmtUsdInt(m.spend)} ÷ ${m.acc.toLocaleString('en-US')} accepted = $${m.perAcc.toFixed(5)} per accepted task (canonical q₁ = 60% is $0.00998 on 12,000 Tier-3 arrivals); direct frontier routing ($6,100 for an independent 97,000-accepted baseline, $0.06289) costs ${m.ratio.toFixed(1)}× as much.`
         },
         {
-          label: isCanon ? 'Contrast 1.718 s mean vs. 6.75 s tail' : `Contrast ${m.meanTime.toFixed(3)} s mean vs. 6.75 s tail`,
+          label: 'Compare the mean and the fully escalated path',
           description:
-            `Early exits cut mean task latency to ${m.meanTime.toFixed(3)} s (vs. 4.90 s direct frontier), yet every task reaching Tier 3 pays $0.0044 in lower-tier tolls and runs all 3 gated tiers in series (0.65 + 1.20 + 4.90 = 6.75 s).`
+            `The cascade averages ${m.meanTime.toFixed(3)} s per task. Direct routing takes 4.90 s. Each task reaching Tier 3 pays $0.0044 for the earlier tiers and takes 0.65 + 1.20 + 4.90 = 6.75 s across all 3 tiers.`
         }
       ];
     }
@@ -287,7 +287,7 @@
             ? `Accepted: ${cumAcc.toLocaleString('en-US')} · Spend: ${fmtUsdInt(cumSpend)}`
             : index === 4
               ? `$${m.perAcc.toFixed(5)} vs. $0.06289 (direct ${m.ratio.toFixed(1)}×)`
-              : `Mean ${m.meanTime.toFixed(3)} s · Tail 6.75 s`;
+              : `Mean ${m.meanTime.toFixed(3)} s · All tiers 6.75 s`;
 
       const pw = Math.max(185, pillText.length * 6.3 + 22);
       pillLayer.append(
@@ -323,8 +323,8 @@
 
       liveStrip.innerHTML = `
         <span>Reach <strong>100k → ${(m.r2 / 1000).toFixed(0)}k → ${(m.r3 / 1000).toFixed(0)}k</strong></span>
-        <span>Accepted <strong>$${m.perAcc.toFixed(5)}</strong> (direct ${m.ratio.toFixed(1)}×)</span>
-        <span>Latency <strong>${m.meanTime.toFixed(3)} s</strong> mean · 6.75 s tail</span>
+        <span>Cost per accepted result <strong>$${m.perAcc.toFixed(5)}</strong> (direct ${m.ratio.toFixed(1)}×)</span>
+        <span>Latency <strong>${m.meanTime.toFixed(3)} s</strong> mean · 6.75 s through all tiers</span>
       `;
 
       cards.innerHTML = `
@@ -338,7 +338,7 @@
         </div>
         <div class="v3-mc-card">
           <span>Mean vs. Escalated Latency</span>
-          <strong>${m.meanTime.toFixed(3)} s mean · 6.75 s full tail</strong>
+          <strong>${m.meanTime.toFixed(3)} s mean · 6.75 s through all tiers</strong>
         </div>
       `;
 
@@ -352,11 +352,11 @@
       root,
       outer: context.outer,
       layout: 'compact',
-      title: 'How does early exit attenuation make a gated 3-tier cascade cheaper per accepted task?',
+      title: 'How do early exits change the cost per accepted result?',
       intro:
-        'Route 100,000 tasks across 3 gated tiers as early exits trim frontier reach to 12,000 tasks and cut cost per accepted result from $0.06289 to $0.00998.',
+        'Follow 100,000 tasks through 3 tiers to see how early exits affect the cost per accepted result and the time spent on each path.',
       scope:
-        'Stipulated cohort accounting from mlsysim Scenarios.CodeEditThreeTierCascade (CascadeCost): 100,000 tasks, tier call costs ($0.0004, $0.0020, $0.0600) and durations (0.25 s, 0.80 s, 4.50 s), uniform verification gate ($0.0010, 0.40 s) charged at every reached tier, conditional acceptance rates (60%, 70%, 95%), and an independent direct-frontier baseline ($6,100, 97,000 accepted, 4.90 s). Zero queueing delay assumed.',
+        'The diagram shows the 60% first-tier acceptance case. Changing that rate holds the later conditional rates at 70% and 95%. Every reached tier charges its call and a $0.0010 gate that takes 0.40 s. Direct routing has a separate baseline of $6,100 for 97,000 accepted results. Both paths assume immediate settlement and no queueing.',
       viewControls,
       steps,
       render(i, { stage, details }) {

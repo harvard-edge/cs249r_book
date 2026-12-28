@@ -9,7 +9,7 @@ Watchdog B is fed only when the control task finishes a cycle. Both bite
 after 60 ms without a feed. Threads on a laptop stand in for an interrupt
 and a task; the timing is this machine's, not a vehicle's.
 
-Writes data/watchdog_run.log. Run from this folder: python3 watchdog_run.py
+Writes data/watchdog_run.txt. Run from this folder: python3 watchdog_run.py
 """
 
 import threading
@@ -71,6 +71,6 @@ threads = [threading.Thread(target=f, daemon=True) for f in (control_task, timer
 for th in threads:
     th.start()
 time.sleep(END + 0.15)
-out = Path(__file__).resolve().parent / "data" / "watchdog_run.log"
+out = Path(__file__).resolve().parent / "data" / "watchdog_run.txt"
 out.write_text("\n".join(lines) + "\n")
 print("\n".join(lines))

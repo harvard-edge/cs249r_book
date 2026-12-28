@@ -26,6 +26,7 @@ from mlsysim.physics import (
     calc_hop_latency,
     dTime,
     calc_amdahls_speedup,
+    calc_critical_batch_tradeoff,
     calc_strong_scaling_speedup,
     calc_universal_scalability_law,
     calc_usl_optimal_concurrency,
@@ -151,6 +152,17 @@ class TestAmdahlsSpeedup:
 # ======================================================================
 # calc_bottleneck
 # ======================================================================
+
+@pytest.mark.parametrize("batch, expected", [(64, (3, 1.5)), (128, (2, 2)), (256, (1.5, 3))])
+def test_critical_batch_tradeoff(batch, expected):
+    assert calc_critical_batch_tradeoff(batch, 128) == expected
+
+
+@pytest.mark.parametrize("batch, critical", [(0, 1), (1, -1), (1, math.inf)])
+def test_critical_batch_requires_positive_finite_sizes(batch, critical):
+    with pytest.raises(ValueError):
+        calc_critical_batch_tradeoff(batch, critical)
+
 
 class TestBottleneck:
     """Roofline bottleneck analysis."""

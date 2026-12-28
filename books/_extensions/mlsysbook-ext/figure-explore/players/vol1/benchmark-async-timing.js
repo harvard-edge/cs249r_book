@@ -52,7 +52,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const readout=document.createElement('p');readout.className='async-readout';readout.setAttribute('aria-live','off');
  const states=[
  ['Set the timing boundaries','At the left enqueue boundary, both host timers (green Call timer and Synchronized host timer) are ready to start, while the orange Device-event timer waits for the accelerator stream to reach the start event.'],
- ['The host call returns','Once the host finishes enqueueing the kernel into the launch queue, the host call returns and the green Call timer stops. It measures only host-side launch overhead; the accelerator has not yet started executing.'],
+ ['The host call returns','Once the host finishes enqueueing the kernel into the launch queue, the host call returns and the green Call timer stops. The call timer measures enqueue time. In this schedule the accelerator starts the kernel after the call returns.'],
  ['The stream reaches the start event','The stream reaches the recorded start event just before the bracketed kernel. The orange device-event interval begins here. The blue synchronized host timer already includes enqueue and dispatch, and the host is waiting for completion.'],
  ['The accelerator executes the work','Inside the orange device-work block, the orange Device-event timer and blue Synchronized host timer advance together, whereas the green Call timer has been stopped since the asynchronous launch returned.'],
  ['The stream reaches the stop event','The stream records the stop event after this kernel. The orange interval measures elapsed time between the two events. Any transfer or other operation placed between those events would also count.'],

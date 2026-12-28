@@ -238,7 +238,7 @@
       layout: 'compact',
       intro: 'Unfold overlapping 2 × 2 patches from both input channels into the 4 × 8 im2col buffer, then multiply each row by the 8 × 1 filter column.',
       title: 'Which input values are copied into each unfolded row?',
-      scope: 'The two 2 × 2 kernels are the input-channel slices of one filter (weights 1–8). In the Diagram view, the red outlines mark the blue patch for row 0 and the orange patch for row 1. Valid stride-one lowering creates four rows of eight values. Explicit im2col materializes the 32-slot buffer; implicit GEMM streams addresses on the fly.',
+      scope: 'The two 2 × 2 kernels are the input-channel slices of one filter (weights 1–8). In the Diagram view, the red outlines mark the blue patch for row 0 and the orange patch for row 1. Valid stride-one lowering creates four rows of eight values. Explicit im2col materializes the 32-slot buffer; implicit GEMM computes each address on the fly.',
       steps,
       render(i, { stage, details }) {
         if (!surface.isConnected) stage.replaceChildren(surface);

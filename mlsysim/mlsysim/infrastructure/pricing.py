@@ -191,7 +191,8 @@ class Network(Registry):
     """Network link-media unit prices."""
     DacCableUsd = PricePoint(name="Direct-attach copper cable (per cable)", rate=50 * USD, metadata=_NETWORK)
     AocCableUsd = PricePoint(name="Active optical cable (per cable)", rate=500 * USD, metadata=_NETWORK)
-    OpticsPerLinkUsd = PricePoint(name="Optical link (per link)", rate=500 * USD, metadata=_NETWORK)
+    OpticsPerModuleUsd = PricePoint(name="Pluggable optical module (per module)", rate=500 * USD, metadata=_NETWORK)
+    OpticsPerLinkUsd = PricePoint(name="Optical link (two modules, before fiber)", rate=2 * OpticsPerModuleUsd.rate, metadata=_NETWORK)
 
 
 class Labor(Registry):
