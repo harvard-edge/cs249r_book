@@ -168,7 +168,8 @@ def _form(name: str, entries: list[str], rules: Rules) -> Iterator[str]:
 def volume_problems(answered: Any) -> Iterator[str]:
     """Report a volume's Question and Answer that do not have the form of a chapter's.
 
-    They may be longer, so the template's word limits do not apply.
+    They may be longer, so the template's word limits do not apply. A volume also has a Brief,
+    its answer in a sentence or two, and a Next line for each part that another part follows.
     """
     if not isinstance(answered, dict):
         yield "needs a Question and an Answer"
@@ -183,6 +184,15 @@ def volume_problems(answered: Any) -> Iterator[str]:
             yield from _text_form(f"Answer part {number}", part, "sentence", None)
     else:
         yield "Answer must be a list of two or more sentences"
+    if not _is_text(answered.get("Brief")):
+        yield "needs a Brief, the answer in a sentence or two"
+    lines = answered.get("Next")
+    if not isinstance(lines, dict) or not all(_is_text(line) for line in lines.values()):
+        yield "Next must give one line of text for each part it names"
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _text_form(name: str, text: str, form: str, max_words: int | None) -> Iterator[str]:

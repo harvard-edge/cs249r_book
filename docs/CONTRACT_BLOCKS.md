@@ -103,6 +103,9 @@ chapter's answer that the section establishes. Three things then hold:
 A volume reads the same way one level up: its chapter questions, in order, lead to what
 the volume promises. Each volume's question and answer are in
 `books/config/volume-questions.yml`.
+That file also holds the answer in a sentence or two (`Brief`) and, for each part that
+another part follows, a line saying what the reader now has and what comes next (`Next`).
+The Instructor Hub shows them on its question pages.
 
 ## How the blocks relate to the concept map
 
