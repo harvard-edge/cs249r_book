@@ -882,7 +882,7 @@ Reader can: >-
   first.
 -->
 
-In `migration_task_01`, both `worker_interface_01` and `worker_caller_01` branch from the same baseline commit, `repo_base_01`, to edit their respective files. The interface worker finishes first, and the integration service stages its patch as `repo_head_02` on a private branch. The service evaluates the migration for acceptance only after combining the interface change with the caller updates. A three-way merge preview shows no textual conflict\index{Git!semantic conflicts after textual merge} because the workers edited different files. Yet the caller's patch still targets the old interface. Horwitz, Prins, and Reps formalized this distinction between textual integration and preservation of program behavior [@horwitz1989integrating].
+In `migration_task_01`, both `worker_interface_01` and `worker_caller_01` branch from the same baseline commit, `repo_base_01`, to edit their respective files. The interface worker finishes first. The integration service stages its patch as `repo_head_02` on a private branch. The shared branch still points to `repo_base_01`. The service evaluates the migration for acceptance only after combining the interface change with the caller updates. A three-way merge preview shows no textual conflict\index{Git!semantic conflicts after textual merge} because the workers edited different files. Yet the caller's patch still targets the old interface. Horwitz, Prins, and Reps formalized this distinction between textual integration and preservation of program behavior [@horwitz1989integrating].
 
 **Optimistic concurrency control (OCC)**\index{Optimistic concurrency control!definition} resolves this tension by letting each agent work privately against a snapshot and validating every publication prerequisite before the shared branch changes [@kung1981optimistic]. Each attempt has three phases\index{Optimistic concurrency control!read, validation and write phases}. A read phase works against private copies, a validation phase checks whether concurrent commits invalidated anything the attempt relied on, and a write phase commits only after validation succeeds. The expected-version check at the tool boundary is that same validation applied to a single file.
 
@@ -999,14 +999,14 @@ When a worker signals completion, the centralized integration service evaluates 
 
 Reliable dependency tracking requires runtime instrumentation of mediated filesystem calls, lockfiles, and configuration manifests, because a model's own report of what it read cannot be trusted for correctness. Negative dependencies must be tracked as well. An agent's code generation may depend on the *absence* of a conflicting file, so recording only positive file reads yields an incomplete dependency graph. When the runtime cannot certify that tracking was complete, the integration service treats unlisted dependencies as unknown rather than unchanged\index{Optimistic concurrency control!incomplete dependency manifests}, so the candidate may not be merged onto a head that has moved.
 
-Let the commit content hashes $\WorkerBaseCommitHash$, $\WorkerCandidateCommitHash$, and $\IntegrationHeadCommitHash$ identify the worker's base, its returned candidate, and the integration head captured for this attempt. The protocol has four steps, which @lst-vol3-occ-commit condenses into the control flow of an integration service.
+Let the commit content hashes $\WorkerBaseCommitHash$, $\WorkerCandidateCommitHash$, and $\IntegrationHeadCommitHash$ identify the worker's base, its returned candidate, and the integration head captured for this attempt. In @lst-vol3-occ-commit, the service reads the private branch `STAGING` to capture the integration head. It reads the shared branch `TARGET` to capture the publication head.
 
-1. **Revalidate dependencies**: Compare dependency versions between $\WorkerBaseCommitHash$ and $\IntegrationHeadCommitHash$. Pairwise disjoint file sets demonstrate only textual independence. If a referenced interface or schema changed between those two commits, the runtime must revise or regenerate the candidate\index{Revalidation!changed interface dependencies} before attempting integration. The same holds if the head has moved and the manifest is incomplete, because an unlisted dependency may have changed. A new attempt that starts from the captured head under complete tracking restores eligibility.
-2. **Build the candidate**: Construct an immutable integration candidate $\IntegrationCandidateCommitHash$. If $\IntegrationHeadCommitHash$ still matches $\WorkerBaseCommitHash$, the candidate is the worker's own commit $\WorkerCandidateCommitHash$ (the fast-forward path). If the head advanced, the service stages a private merge commit combining $\IntegrationHeadCommitHash$ and $\WorkerCandidateCommitHash$. Should textual or structural conflicts arise, the service may dispatch a bounded reconciliation task\index{Reconciliation!merge conflicts} to an agent. The resulting merge artifact is treated as a fresh candidate proposal, subject to the full validation pipeline.
+1. **Revalidate dependencies**: The service checks that the worker commit descends from its base. It checks that the integration head contains the worker base and the publication head in its history. Here `is_ancestor` counts a commit as its own ancestor. The service then compares dependency versions between $\WorkerBaseCommitHash$ and $\IntegrationHeadCommitHash$. Pairwise disjoint file sets demonstrate only textual independence. If a referenced interface or schema changed between those two commits, the runtime must revise or regenerate the candidate\index{Revalidation!changed interface dependencies} before attempting integration. The same holds if the head has moved and the manifest is incomplete, because an unlisted dependency may have changed. A new attempt that starts from the captured head under complete tracking restores eligibility.
+2. **Build the candidate**: Construct an immutable integration candidate $\IntegrationCandidateCommitHash$. If $\IntegrationHeadCommitHash$ still matches $\WorkerBaseCommitHash$, the candidate is the worker's own commit $\WorkerCandidateCommitHash$ (the fast-forward path). If the integration head advanced, the service stages a private merge commit with $\IntegrationHeadCommitHash$ and $\WorkerCandidateCommitHash$ as parents. In either case, the candidate descends from the captured publication head. Should textual or structural conflicts arise, the service may dispatch a bounded reconciliation task\index{Reconciliation!merge conflicts} to an agent. The resulting merge artifact is treated as a fresh candidate proposal, subject to the full validation pipeline.
 3. **Check the exact candidate**: Every integration candidate must pass the scope and quality checks mandated by `migration_accept_v1` within the protected assessment sandbox of @sec-vol3-evaluation-gyms-grader-isolation. Under the evidence-scope rule, verification tests executed on the worker's private branch do not validate the newly synthesized merge candidate\index{Verification!integrated candidate}. Acceptance criteria must be evaluated directly on the exact commit hash $\IntegrationCandidateCommitHash$.
-4. **Publish with an expected-head update**: Advance the target ref if and only if the current branch pointer still equals the captured $\IntegrationHeadCommitHash$ and all publication guards remain satisfied\index{Conditional update!publication guards}. These guards verify active grant authorization, unrevoked task status, the dependency validation of step 1, and fresh acceptance test evidence. Git's `update-ref` compares the branch head with the expected old object hash and advances it on a match in one atomic operation. A cancellation, however, can revoke permission without changing the head. The runtime must therefore order revocation and publication together. For example, a single service can require the same lock to commit a cancellation and to publish a patch. The `publication_guard(task)` in the listing holds that lock from the eligibility check through the branch update. If cancellation commits first, the service returns `withdrawn`. If a cancellation request arrives after the check, it must wait for the lock before it can take effect. External dependencies remain subject to their action-time version contracts.
+4. **Publish with an expected-head update**: Advance `TARGET` to the checked candidate only if `TARGET` still points to the captured publication head and all publication guards remain satisfied\index{Conditional update!publication guards}. These guards verify active grant authorization, unrevoked task status, the dependency validation of step 1, and fresh acceptance test evidence. Git's `update-ref` compares the branch head with the expected old object hash and advances it on a match in one atomic operation. A cancellation, however, can revoke permission without changing the head. The runtime must therefore order revocation and publication together. For example, a single service can require the same lock to commit a cancellation and to publish a patch. The `publication_guard(task)` in the listing holds that lock from the eligibility check through the branch update. If cancellation commits first, the service returns `withdrawn`. If a cancellation request arrives after the check, it must wait for the lock before it can take effect. A branch update cannot detect a change in an external package registry. If publication requires a mutable external version to remain current, the guard must keep that version fixed through the update. If it cannot, the service withholds publication.
 
-If a concurrent writer advances the branch head before the atomic ref update executes, the integration attempt aborts. Rather than blindly retrying the update against the new head, the service loops back to step 1, revalidating all dependencies against the updated state. If the publication command returns an ambiguous network outcome or timeout, the service must query the authoritative repository log before attempting a retry\index{Uncertain outcome!repository publication}, preventing duplicate commits.
+If a concurrent writer advances the branch head before the atomic ref update executes, the integration attempt aborts. The service reads both branches again. If the private branch lacks the new shared commit, the service requests reconciliation before it can build a new candidate. If the publication command returns an ambiguous network outcome or timeout, the service must query the authoritative repository log before attempting a retry\index{Uncertain outcome!repository publication}, preventing duplicate commits.
 
 ::: {#lst-vol3-occ-commit lst-cap="**Guarded Integration of a Worker Candidate**: The service revalidates dependencies against the captured head, checks the exact candidate, and publishes with an expected-head update under the task's publication guard."}
 
@@ -1015,7 +1015,14 @@ def integrate(repo, task, receipt, contract, max_attempts):
     # runtime records, not worker claims
     runtime = receipt.runtime
     for attempt in range(max_attempts):
-        head = repo.read_ref(TARGET)                          # h_head for this attempt
+        shared = repo.read_ref(TARGET)
+        head = repo.read_ref(STAGING)
+        if not repo.is_ancestor(runtime.base_ref, runtime.candidate_ref):
+            return reject_lineage(task)
+        if not repo.is_ancestor(shared, head):
+            return request_reconciliation(task, shared)
+        if not repo.is_ancestor(runtime.base_ref, head):
+            return request_reconciliation(task, head)
         stale = changed_dependencies(runtime.dependencies_ref, runtime.base_ref, head)
         untracked = (head != runtime.base_ref
                      and not tracking_complete(runtime.dependencies_ref))
@@ -1034,13 +1041,16 @@ def integrate(repo, task, receipt, contract, max_attempts):
         with publication_guard(task) as guard:
             if not guard.eligible:
                 return withdrawn(task)
-            outcome = repo.update_ref(TARGET, candidate, expected=head)
+            if not guard.protects_external_versions(runtime.dependencies_ref,
+                                                    evidence):
+                return unresolved(task, reason="external_versions_unprotected")
+            outcome = repo.update_ref(TARGET, candidate, expected=shared)
         if outcome.uncertain:
             # never blind-retry the effect
             return reconcile_publication(task, candidate)
         if outcome.applied:
             return published(task, candidate, evidence)
-        # head moved: loop back to dependency validation for the new head
+        # Shared head moved. Capture both heads again.
     return unresolved(task, reason="integration_attempts_exhausted")
 ```
 
@@ -1050,20 +1060,20 @@ def integrate(repo, task, receipt, contract, max_attempts):
 \Needspace{0.65\textheight}
 :::
 
-The dashed arrow in panel (b) of @fig-vol3-occ-worktrees traces the caller's dependency back to the original interface. A change to the head calls for another dependency check. A change to that interface calls for a revised patch.
+In @fig-vol3-occ-worktrees the interface change has already reached the shared branch. The integration and publication heads therefore name the same commit. The dashed arrow in panel (b) traces the caller's dependency back to the original interface. A change to that interface calls for a revised patch.
 
 ::: {#fig-vol3-occ-worktrees data-explore="original-v3-occ-worktrees" data-explore-key="vol3:fig-vol3-occ-worktrees" fig-env="figure" fig-pos="H" fig-cap="**Private Workspaces and Guarded Publication**: Linked worktrees (a) give each worker its own files, index, and HEAD while sharing repository storage. Each sandbox restricts the writes its worker may make. The merge preview (b) shows no textual conflict, yet the caller relies on the interface at $\WorkerBaseCommitHash$. The service revalidates dependencies at the captured head (c) before building and testing the exact combined candidate. Publication requires an unchanged head and a valid publication guard. A moved head sends the service back to dependency validation. An uncertain update requires reconciliation before any retry." fig-alt="Three panels. Panel a: a shared repository storage box linked to an interface worktree and a caller worktree, each holding files, index, and HEAD inside a dashed amber sandbox. Panel b: a commit graph in which h base has an interface-change arrow to h head and a caller-edits arrow to h worker; a dashed red arrow labeled stale dependency points from h worker back to h base; h head and h worker both lead to h candidate, the worker by a staged merge. Panel c: four numbered steps in a row, 1 revalidate h base vs. h head, 2 build candidate makes h candidate, 3 checks on h candidate, and 4 atomic update expects h head and the guard, ending in published with evidence; each step has a red exit, request revision, request reconciliation, reject, and withdraw or reconcile outcome, and a dashed arrow labeled head moved returns from step 4 to step 1."}
 ![](images/svg/fig-vol3-occ-worktrees.svg)
 :::
 
-@Tbl-vol3-occ-dependency-trace follows the caller worker's patch across each decision boundary of that guarded loop, mapping `repo_base_01` and `repo_head_02` onto the evidence available and the decision the protocol requires.
+For `migration_task_01`, the interface change stays private (@tbl-vol3-occ-dependency-trace). The revised caller commit descends from `repo_head_02`, so it already contains the new interface. The service tests that commit and uses `repo_base_01` as the expected head of `TARGET`.
 
-| Integration boundary                            | Evidence available                                                     | Required decision                                             |
-|:------------------------------------------------|:-----------------------------------------------------------------------|:--------------------------------------------------------------|
-| Both workers start at `repo_base_01`            | Caller depends on the original interface                               | Keep each candidate private                                   |
-| Interface change becomes `repo_head_02`         | Caller writes are separate, but its interface dependency changed       | Revise or regenerate the caller patch against `repo_head_02`  |
-| Revised caller candidate passes required checks | Results identify the exact combined candidate and checked inputs       | Attempt guarded publication against `repo_head_02`            |
-| Head changes before publication                 | Candidate evidence was established for the earlier integration attempt | Return to validation; do not overwrite the intervening change |
+| Integration boundary                        | Evidence available                                              | Required decision                                                                  |
+|:--------------------------------------------|:----------------------------------------------------------------|:-----------------------------------------------------------------------------------|
+| Both workers start at `repo_base_01`        | Caller depends on the original interface                        | Keep each candidate private                                                        |
+| `STAGING` advances to `repo_head_02`        | The interface changed. `TARGET` still points to `repo_base_01`. | Revise the caller patch against `repo_head_02`                                     |
+| The revised caller commit passes the checks | The tested commit contains both changes                         | Publish that commit if `TARGET` still points to `repo_base_01` and the guards hold |
+| `TARGET` changes before publication         | The shared head differs from the captured head                  | Read both heads again and reconcile any missing changes                            |
 
 : **A Clean Merge with a Stale Dependency**: Publication requires current dependency support and exact-candidate evidence, even when the workers edit different files. {#tbl-vol3-occ-dependency-trace}
 
