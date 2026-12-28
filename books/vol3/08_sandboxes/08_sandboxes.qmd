@@ -731,7 +731,7 @@ Scoped file and process grants still leave a placement decision for external ser
 Brokering requires a supported mediation arrangement\index{Credential broker!adapter, proxy, and signing service}. An application adapter can make the upstream request directly. A proxy can attach credentials only where it can legitimately inspect and modify the relevant protocol exchange. A signing service likewise needs to authorize what it signs, not merely conceal its key. @Sec-vol3-sandboxes-egress-enforcement develops how the runtime constrains routes that might bypass these interfaces. If a tool genuinely requires a credential inside the guest, a narrowly scoped, short-lived credential shrinks the scope and window of exposure, but the guest still possesses it for that window.
 
 ::: {.column-margin .margin-pointer}
-↪ Tracking whether an allowed request's data may flow to its recipient is developed in @sec-vol3-security-taint-tracking.
+↪ How the runtime checks whether a recipient may receive data from every source that influenced a request is developed in @sec-vol3-security-taint-tracking.
 :::
 
 Keeping credentials outside the guest protects them from the README attack and from an environment dump like the one in the Gemini CLI incident. The repair worker still needs access to the source, however, and a permitted report can disclose it. The host must enforce the grant even when the worker runs arbitrary native code. Which execution envelope can do that depends on what the workload needs and which components the host can trust.
@@ -1139,8 +1139,6 @@ The merged views in @fig-vol3-workspace-overlay-visibility distinguish shared by
 ![](images/svg/workspace_overlay_visibility.svg)
 :::
 
-The private upper layer records differences from the baseline, including absence. Exporting the visible result therefore requires interpreting those differences, because copying the upper directory alone would preserve internal deletion markers instead of a clean task artifact.
-
 Copy-on-write is a storage optimization rather than an execution isolation boundary\index{Copy-on-write!isolation limitations}, so preventing concurrently executing tasks from modifying the shared base or reading each other's private layers remains the duty of the sandbox execution envelope. That envelope also determines how the workspace is mounted and cached in memory. Containers sharing the host kernel can mount a file-level overlay directly, allowing every sandbox to read unmodified files from a single host page cache. A microVM, by contrast, typically attaches its workspace as a copy-on-write virtual block device managed by its own guest kernel. Two guests can therefore read the same compiler from the shared base on disk and each cache a copy in memory. Unless the hypervisor maps shared host pages directly into the guests, each guest kernel maintains its own page cache.
 
 ### Cost of the first modification {#sec-vol3-sandboxes-first-modification}
@@ -1375,7 +1373,11 @@ Even when all direct TCP and UDP connections to the internet are blocked, an unr
 
 The repair worker sends the `submit_report` request of @fig-vol3-threat-model to the host's adapter, and the packet filter admits that connection. The adapter looks up the exact name of the approved diagnostic service, checks the address it will use, and verifies that the task may submit a report there. It then sends the report over its own connection. The injected instruction has put proprietary source code in the body, and the service receives it even though every sandbox check passes\index{Data exfiltration!authorized report channel}.
 
-An approved operation can thus disclose private data. The mediator can narrow that channel by enforcing strict schemas that replace free-form text fields with typed key-value pairs and by capping request body sizes to stop bulk dumps. It can also scan outbound buffers for high-entropy strings, keys, and known token formats before forwarding the request. Pattern and entropy scanners remain heuristic, however, because paraphrased source code, compressed snippets, or custom encodings can pass signature checks. Deciding whether data derived from a private file may flow into a permitted outbound call at all is an information-flow question, which @sec-vol3-security-exfiltration develops for permitted tools.
+An approved operation can thus disclose private data. The mediator can narrow that channel by enforcing strict schemas that replace free-form text fields with typed key-value pairs and by capping request body sizes to stop bulk dumps. It can also scan outbound buffers for high-entropy strings, keys, and known token formats before forwarding the request. Pattern and entropy scanners remain heuristic, however, because paraphrased source code, compressed snippets, or custom encodings can pass signature checks. Deciding whether data derived from a private file may flow into a permitted outbound call at all is an information-flow question.
+
+::: {.column-margin .margin-pointer}
+↪ How the runtime checks whether a search service may receive a query derived from a private test fixture is developed in @sec-vol3-security-data-recipients.
+:::
 
 Outbound network state also ends with the task lease. When a lease expires, the runtime must revoke its network identity and broker tokens\index{Workspace lease!network teardown} at once, close active TCP connections, tear down virtual network interfaces, drop keep-alive sockets, and cancel in-flight brokered requests. Closing those channels cannot recall a packet that has already left the host, but it does prevent an old connection from carrying the next tenant's data.
 
@@ -1845,7 +1847,7 @@ The pool equations and the reset contract answer each of these.
 ### Sandboxes for evaluation and training rollouts {#sec-vol3-sandboxes-substrate}
 
 ::: {.column-margin .margin-pointer}
-↪ Repeated runs, confidence intervals, and paired comparisons for agents evaluated on this substrate are developed in @sec-vol3-evaluation-rigor.
+↪ How repeated runs, confidence intervals, and paired comparisons are used to evaluate agents is developed in @sec-vol3-evaluation-rigor.
 :::
 
 When an evaluation harness or a reinforcement-learning rollout loop runs thousands of candidate patches against a repository's native test suite, a stale result from a prior attempt can make a new candidate look successful. A writable test script lets the candidate change what the grader checks. Running a repository benchmark such as SWE-bench\index{SWE-bench!sandbox isolation} [@jimenez2024swebench] or a training rollout pool at scale therefore calls for the same isolation and reset guarantees as production traffic, whether each attempt receives a new environment or a recycled one. A pinned baseline snapshot and a verified reset prevent cross-attempt contamination, while read-only mounts keep the test harness outside the agent's writable scope and leave the runner only bounded scratch storage and controlled logging channels. For reinforcement learning, @sec-vol3-rlvr-sandboxing extends that boundary to isolated reward-path assessment workspaces, and @sec-vol3-rlvr-infrastructure sizes the rollout pool and reset cycle that feed training updates. Even so, an evaluation team must separate execution containment from test quality\index{Evaluation gym!limits of sandbox reproducibility}. A clean sandbox guarantees that the test suite started from a known baseline, not that the tests cover the bug or that external dependencies, non-deterministic timers, and floating-point drift will produce identical scores across runs.

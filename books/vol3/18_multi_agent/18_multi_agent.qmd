@@ -120,7 +120,11 @@ Reader can: >-
   apply, or between workers, where none do.
 -->
 
-The repair agent (@sec-vol3-intro-lighthouses) has so far fixed a connection-pool race, a change confined to one module that a single controller holds comfortably in one context. Its next assignment is wider. It must migrate an authentication module across a repository, a change that reaches every caller of the module's interface and is exactly the kind of repair task that tempts a split. The task naturally splits into two coupled changes: revising an internal interface and updating its downstream callers. A single coordinator could keep the entire task, running searches and tests in parallel to collect evidence before it writes one unified patch. Alternatively, it could assign the interface update and the caller modifications to separate workers. Each worker then has a focused context window, and it edits candidate files and reacts to compiler diagnostics independently. This division immediately creates a distributed consistency problem: the caller modifications must remain compatible with the interface that ultimately lands, not merely the snapshot the caller worker read at dispatch.
+The repair agent has so far fixed a connection-pool race, a change confined to one module that a single controller holds comfortably in one context. Its next assignment is wider. It must migrate an authentication module across a repository, a change that reaches every caller of the module's interface and is exactly the kind of repair task that tempts a split. The task naturally splits into two coupled changes: revising an internal interface and updating its downstream callers. A single coordinator could keep the entire task, running searches and tests in parallel to collect evidence before it writes one unified patch. Alternatively, it could assign the interface update and the caller modifications to separate workers. Each worker then has a focused context window, and it edits candidate files and reacts to compiler diagnostics independently. This division immediately creates a distributed consistency problem: the caller modifications must remain compatible with the interface that ultimately lands, not merely the snapshot the caller worker read at dispatch.
+
+::: {.column-margin .margin-pointer}
+↩ The repair agent's original assignment and context budget are established in @sec-vol3-intro-lighthouses.
+:::
 
 ::: {.column-margin}
 ![](images/svg/hsa_locator_hsa.svg){width="100%" fig-alt="H·S·A locator with all three axes, Horizon, State, and Authority, highlighted."}
@@ -1008,6 +1012,10 @@ Let the commit content hashes $\WorkerBaseCommitHash$, $\WorkerCandidateCommitHa
 
 If a concurrent writer advances the branch head before the atomic ref update executes, the integration attempt aborts. The service reads both branches again. If the private branch lacks the new shared commit, the service requests reconciliation before it can build a new candidate. If the publication command returns an ambiguous network outcome or timeout, the service must query the authoritative repository log before attempting a retry\index{Uncertain outcome!repository publication}, preventing duplicate commits.
 
+::: {.column-margin .margin-pointer}
+↩ How a receipt for a particular operation distinguishes its effect from a matching final state is established in @sec-vol3-tool-calling-reconciliation.
+:::
+
 ::: {#lst-vol3-occ-commit lst-cap="**Guarded Integration of a Worker Candidate**: The service revalidates dependencies against the captured head, checks the exact candidate, and publishes with an expected-head update under the task's publication guard."}
 
 ```python
@@ -1097,7 +1105,11 @@ Conversely, *optimistic control* maximizes parallel execution by deferring confl
 
 : **Where Exclusion Is Established**: Leases pay in waiting before the work. Optimistic control pays in discarded or reconciled work afterward, which only private candidates can afford. {#tbl-vol3-concurrency-controls}
 
-Checking lease validity inside the runtime before dispatching a command is not enough on its own, because an agent stalled by rate limits or slow inference can outlive its lease while a previously dispatched write is still in transit. Each leased resource therefore needs the resource-side fencing token paired with the lease in @sec-vol3-durable-execution-availability-ownership. On every lease transfer, the lease coordinator issues a monotonically increasing generation number as the fencing token, and the destination resource rejects any write carrying an older generation\index{Fencing token!lease transfer}.
+Checking lease validity inside the runtime before dispatching a command is not enough on its own, because an agent stalled by rate limits or slow inference can outlive its lease while a previously dispatched write is still in transit. Each leased resource must therefore check a fencing token itself. On every lease transfer, the lease coordinator issues a monotonically increasing generation number as the fencing token, and the destination resource rejects any write carrying an older generation\index{Fencing token!lease transfer}.
+
+::: {.column-margin .margin-pointer}
+↩ How a resource uses a fencing token to exclude a former lease holder is established in @sec-vol3-durable-execution-availability-ownership.
+:::
 
 The generation number fences out stale holders after a lease changes hands. A duplicate of the same operation sent by the current holder remains a separate hazard, which the runtime settles through its operation identity under settlement before retry (principle \ref{pri-vol3-exactly-once-settlement}). Delegation links these mechanisms whenever a supervisor restarts a failed or stalled worker under the policies of @sec-vol3-multiagent-supervision-trees, because the old attempt and the replacement attempt are siblings targeting the same external resource. Before the supervisor releases the replacement worker to issue commands, the runtime must advance the lease generation at the resource itself\index{Fencing token!replacement worker admission} so that any late write from the superseded sibling is rejected at the destination.
 
@@ -1459,7 +1471,7 @@ To enforce cancellation across a fleet of workers, the runtime records the affec
 Closing admission, terminating execution, and releasing resources\index{Cancellation context tree!independent completion milestones} each require separate evidence. Under the harness's settlement rule, every operation admitted before cancellation retains its identity, execution status, and owner until its outcome and charges settle. A timeout, revocation, or queue purge leaves that obligation in force.
 
 ::: {.column-margin .margin-pointer}
-↩ The settlement rule, which keeps an owner responsible for the outcome and the reservation in place until billing is final, is established in @sec-vol3-controlplane-acb.
+↩ How the control epoch bars late results from a superseded plan, and how the settlement rule keeps an owner and a reservation in place until billing is final, are established in @sec-vol3-controlplane-acb.
 :::
 
 ### Cancellation context trees {#sec-vol3-multiagent-cancellation-trees}
@@ -1692,7 +1704,7 @@ $$\FreeCreditCount+\OutstandingItemCount=\CreditWindowCapacity,\qquad \FreeCredi
 
 Under this discipline, admitting a new work item requires the producer to acquire and attach an available credit. That credit remains tied to the item while it traverses the network, waits in downstream queues, undergoes evaluation, or reserves output buffer space. The runtime returns the credit to the producer's pool only when the item reaches a designated capacity-release boundary\index{Credit window!credit lifetime}. Credit returns are processed atomically and with at-most-once semantics. A lost return silently shrinks the window, and a duplicated one inflates it, so network disconnections trigger a recount of outstanding credits against the authoritative runtime state\index{Credit window!lost and duplicate returns} rather than granting producers a fresh batch of credits.
 
-Credit windows give a direct sizing model for how long admitted items wait at a sustained service rate. Little's law (@eq-vol3-littles-law, @sec-vol3-kv-workload-dynamics) states that the mean number of items held\index{Little's law!credit-window sizing} equals their admitted rate times their mean residence. In a saturated window, the items held equal the window capacity, $\OutstandingItemCount=\CreditWindowCapacity$. Because a new item enters only when the consumer drains one, the admitted rate is the drain rate $\ServiceRate$ rather than the producer's offered rate $\ArrivalRate$. Dividing the items held by the admitted rate gives a mean residence of $\CreditWindowCapacity/\ServiceRate$.
+Credit windows give a direct sizing model for how long admitted items wait at a sustained service rate. Little's law (@eq-vol3-littles-law) states that the mean number of items held\index{Little's law!credit-window sizing} equals their admitted rate times their mean residence. In a saturated window, the items held equal the window capacity, $\OutstandingItemCount=\CreditWindowCapacity$. Because a new item enters only when the consumer drains one, the admitted rate is the drain rate $\ServiceRate$ rather than the producer's offered rate $\ArrivalRate$. Dividing the items held by the admitted rate gives a mean residence of $\CreditWindowCapacity/\ServiceRate$.
 
 With a window of $\CreditWindowCapacity =$ `{python} RateMismatch.credits_str` credits in that rate-mismatch pipeline, a diff that would have waited `{python} RateMismatch.backlog_wait_str` behind the unbounded backlog instead resides in the window for `{python} RateMismatch.window_residence_str` on average. Because that ratio bounds only the mean residence, a hard freshness requirement still needs admission timestamps, deadline checks before service, and bounded service times if timely service must be guaranteed.
 
@@ -1747,11 +1759,15 @@ Reader can: >-
   the parent the request names.
 -->
 
-Suppose `worker_caller_01`, an agent authorized only to update selected caller functions, spawns a new child task to inspect upstream source code and designates the root orchestrator as that child's parent. If the runtime naively resolves authority from the client-supplied parent identifier\index{Confused deputy!forged delegation parent}, the inspection child can inherit permissions the root holds that `worker_caller_01` lacks. By resolving authority from a parent identifier the requester chose for itself, the delegation tree (the supervision tree's parent-child edges, along which grants now flow) creates a confused deputy (@sec-vol3-tool-calling-discovery-authority).
+Suppose `worker_caller_01`, an agent authorized only to update selected caller functions, spawns a new child task to inspect upstream source code and designates the root orchestrator as that child's parent. If the runtime naively resolves authority from the client-supplied parent identifier\index{Confused deputy!forged delegation parent}, the inspection child can inherit permissions the root holds that `worker_caller_01` lacks. By resolving authority from a parent identifier the requester chose for itself, the delegation tree (the supervision tree's parent-child edges, along which grants now flow) creates a confused deputy.
+
+::: {.column-margin .margin-pointer}
+↩ How a confused deputy exercises its authority on behalf of an unauthorized caller is established in @sec-vol3-tool-calling-discovery-authority.
+:::
 
 Budgets and cancellation raise similar problems. Two sibling workers dispatched concurrently might both observe the parent's uncommitted budget before either issues an external call, overdrawing the task's shared financial or token allowance. Task cancellation exposes a matching temporal hazard: a descendant grant that was perfectly valid when minted must admit no further work once the runtime revokes an ancestor in its lineage.
 
-Scoped grants and credential brokering establish where authority resides within isolated execution environments. Multi-agent architectures extend this foundation through **attenuated delegation**\index{Attenuated delegation!definition}: every hop down the task hierarchy passes authority no broader than the delegator's existing authority. When each hop passes only the permissions its task requires, this model applies the principle of least privilege [@saltzer1975] with capabilities (@sec-vol3-sandboxes-least-privilege). The authority travels in the reference a child holds rather than being looked up from the identity the child claims, and the child stays confined even when siblings spend concurrently or an ancestor changes state. A model may propose spawning a child task and suggest its scope, but the runtime alone assigns the child's identity, issues its attenuated grant, commits its resource reservation, and binds its lifecycle.
+Scoped grants and credential brokering establish where authority resides within isolated execution environments. Multi-agent architectures extend this foundation through **attenuated delegation**\index{Attenuated delegation!definition}: every hop down the task hierarchy passes authority no broader than the delegator's existing authority. When each hop passes only the permissions its task requires, this model applies the principle of least privilege [@saltzer1975] with capabilities. The authority travels in the reference a child holds rather than being looked up from the identity the child claims, and the child stays confined even when siblings spend concurrently or an ancestor changes state. A model may propose spawning a child task and suggest its scope, but the runtime alone assigns the child's identity, issues its attenuated grant, commits its resource reservation, and binds its lifecycle.
 
 ### Attenuated grants and split allowances {#sec-vol3-multiagent-attenuated-grants}
 
@@ -1792,11 +1808,19 @@ Under either policy, revocation must also actively sever all mediation pathways,
 
 ### Approval requests and operation binding {#sec-vol3-multiagent-approval-binding}
 
-During execution, a worker may discover that completing its objective requires an operation that exceeds its delegated authority. Rather than terminating or attempting privilege escalation, the worker submits an authorization request. An approval binds to the exact operation it authorizes, never to a model's explanation of it (@sec-vol3-security-action-bound-approval), and the runtime recomputes that binding and rechecks its preconditions at dispatch (@sec-vol3-agent-harness-dispatch-rechecks). For a delegated publication, the bound operation names the originating task (`migration_task_01`), the content hash of the candidate artifact\index{Action-bound approval!delegated publication}, the destination reference, and its base-version preconditions, so a candidate altered by a single byte after approval needs a fresh decision.
+During execution, a worker may discover that completing its objective requires an operation that exceeds its delegated authority. Rather than terminating or attempting privilege escalation, the worker submits an authorization request. An approval binds to the exact operation it authorizes, never to a model's explanation of it, and the runtime recomputes that binding and rechecks its preconditions at dispatch. For a delegated publication, the bound operation names the originating task (`migration_task_01`), the content hash of the candidate artifact\index{Action-bound approval!delegated publication}, the destination reference, and its base-version preconditions, so a candidate altered by a single byte after approval needs a fresh decision.
+
+::: {.column-margin .margin-pointer}
+↩ How the runtime binds an operator's approval to the exact action it will dispatch is established in @sec-vol3-security-action-bound-approval.
+:::
 
 Delegation changes where the request goes and what the recheck must cover. The worker cannot widen its own grant, and attenuation forbids its parent from granting more than the parent holds. The runtime therefore collects such requests in a bounded approval queue\index{Approval gate!sibling request deduplication}, deduplicates repeated submissions from siblings, and routes each to the operator authorized to approve it rather than to an intermediate parent whose own grant could not cover the operation. Any rationale a root or worker model attaches remains unverified commentary.
 
 At dispatch, the recheck extends from the operation to its lineage\index{Action-bound approval!ancestor revalidation}. The integration service publishes under its own grant. That grant, the task's publication rights, every ancestor's lineage generation, and the remaining budget must still permit the action, so an ancestor cancellation committed after approval blocks it as surely as a changed candidate does. Passing validation tests in `migration_accept_v1`, obtaining operator approval, and executing the privileged publication remain three distinct events, and none can substitute for another.
+
+::: {.column-margin .margin-pointer}
+↩ How the harness rechecks the approved operation, its authorization, and its budget at dispatch is established in @sec-vol3-agent-harness-dispatch-rechecks.
+:::
 
 ::: {#chk-17-bounding-delegation .callout-checkpoint title="Bounding work, authority, and spending after a split"}
 
@@ -1867,15 +1891,27 @@ A fair trial of the authentication migration (`migration_task_01`) compares the 
 
 ### Matched comparison conditions {#sec-vol3-multiagent-matched-conditions}
 
-Comparing a multi-agent fleet against a single-turn prompt or a controller with lower tool concurrency credits delegation for capabilities the single agent was never allowed to use. A fair trial builds on the matched-budget comparison established in @sec-vol3-evaluation-matched-budgets. Its baseline is an iterative single controller with parallel tool execution, and it fixes the task distribution, criteria, and resource envelope before policies are compared. The matched envelope must also give both arms the same starting fixtures, evidence access, and concurrency limits on both model calls and tool executions\index{Evaluation trial!matched delegation budgets}. Because either policy may stop early, unspent budget is an operational outcome rather than an experimental discrepancy.
+Comparing a multi-agent fleet against a single-turn prompt or a controller with lower tool concurrency credits delegation for capabilities the single agent was never allowed to use. A fair trial uses a matched-budget comparison. Its baseline is an iterative single controller with parallel tool execution, and it fixes the task distribution, criteria, and resource envelope before policies are compared. The matched envelope must also give both arms the same starting fixtures, evidence access, and concurrency limits on both model calls and tool executions\index{Evaluation trial!matched delegation budgets}. Because either policy may stop early, unspent budget is an operational outcome rather than an experimental discrepancy.
+
+::: {.column-margin .margin-pointer}
+↩ How to match budgets when isolating one change or comparing complete systems is established in @sec-vol3-evaluation-matched-budgets.
+:::
 
 Matching resource ceilings still leaves two ways to misattribute credit. If a delegated design also changes the underlying models or the prompts, the trial measures all of those changes together, so isolating the effect of delegation requires a controlled ablation\index{Controlled ablation!delegation architecture}. Acceptance must likewise be scored on the integrated end-to-end task\index{Accepted task!integrated worker results} rather than on worker subtasks, because an interface update that passes its local unit tests still fails the migration if the accompanying caller patch uses an incompatible signature.
 
 ### Outcome, latency, and cost metrics {#sec-vol3-multiagent-outcome-latency-cost}
 
-Every attempted task must remain in the evaluation denominator\index{Evaluation trial!unresolved outcomes}, including tasks that time out, encounter unhandled errors, or end with indeterminate verdicts. When late delivery counts as an outage, the trial records on-time acceptance\index{Accepted task!deadline compliance} separately from gross completion. End-to-end latency runs from each task's arrival through decomposition, dispatch, reconciliation, integration, and assessment. A median over accepted tasks alone can hide prolonged failures, so the trial tracks latency for every arrival. A task still running at the observation cutoff is *right-censored*, meaning that the time from its arrival to the cutoff gives only a lower bound on its latency. The trial retains that bound just as it retains pending and unknown verdicts in the evaluation denominator (@sec-vol3-evaluation-contract-verdicts).
+Every attempted task must remain in the evaluation denominator\index{Evaluation trial!unresolved outcomes}, including tasks that time out, encounter unhandled errors, or end with indeterminate verdicts. When late delivery counts as an outage, the trial records on-time acceptance\index{Accepted task!deadline compliance} separately from gross completion. End-to-end latency runs from each task's arrival through decomposition, dispatch, reconciliation, integration, and assessment. A median over accepted tasks alone can hide prolonged failures, so the trial tracks latency for every arrival. A task still running at the observation cutoff is *right-censored*, meaning that the time from its arrival to the cutoff gives only a lower bound on its latency. The trial retains that bound just as it retains pending and unknown verdicts in the evaluation denominator.
+
+::: {.column-margin .margin-pointer}
+↩ The distinction between pending and unknown verdicts at the observation cutoff is established in @sec-vol3-evaluation-contract-verdicts.
+:::
 
 Cost accounting must likewise cover the whole system: supervisor orchestration, retrieval queries, verification suites, merge conflict reconciliation, failed exploratory attempts, canceled speculative branches, and environment cleanup. The trial must price input and output tokens separately at their respective market rates. It must bill concurrent tool invocations by aggregate worker execution time\index{Whole-trajectory cost!concurrent worker billing}, which frequently exceeds the wall-clock span of the critical path. The effective cost per accepted task divides this full cohort spend by the accepted count under the same matched-budget accounting, so an architecture with no accepted solutions still reports its spend and the zero count. The token inflation documented in war story \ref{ws-vol3-multiagent-research-fanout-2025} shows why a team needs this full accounting before it commits to a multi-agent deployment.
+
+::: {.column-margin .margin-pointer}
+↪ How to count distinct accepted tasks when several attempts can solve one ticket is developed in @sec-vol3-agent-economics-cohort-ratio.
+:::
 
 ```{python}
 #| echo: false

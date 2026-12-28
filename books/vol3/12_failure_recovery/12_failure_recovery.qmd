@@ -126,7 +126,11 @@ Reader can: >-
 *Over a long horizon, authority becomes a recovery problem for the runtime.*
 :::
 
-When a worker fails while the repair agent (@sec-vol3-intro-lighthouses) is fixing a connection pool, its replacement reconstructs the trajectory record from the log and restores the candidate workspace snapshot `ws_r18`. The surviving history records an intent to run `test_r18` but contains no evidence of whether the test passed, failed, or ever ran. As @sec-vol3-persistence-migration showed, the runtime must retain the test's budget reservation and keep a named owner responsible for finding out what happened. That duty survives even if the runtime abandons the repair.
+When a worker fails while the repair agent is fixing a connection pool, its replacement reconstructs the trajectory record from the log and restores the candidate workspace snapshot `ws_r18`. The surviving history records an intent to run `test_r18` but contains no evidence of whether the test passed, failed, or ever ran. The runtime must retain the test's budget reservation and keep a named owner responsible for finding out what happened. That duty survives even if the runtime abandons the repair.
+
+::: {.column-margin .margin-pointer}
+↩ How the replacement worker restores `ws_r18` and reconciles the unsettled `test_r18` operation is established in @sec-vol3-persistence-migration.
+:::
 
 The repair also calls for a new integration suite against `ws_r18` in an isolated, temporary test environment. The suite is a separate operation, so its result cannot settle the earlier `test_r18`. The agent's authorization grant covers this ephemeral environment and nothing else. Production deployments, public network routing, payment processing, and the deletion of unrelated cloud resources remain beyond its authority.
 
@@ -441,7 +445,7 @@ External systems rarely support true rollback, so semantic compensation sits acr
 
 ### Recovery actions and evidence {#sec-vol3-failure-recovery-recovery-actions}
 
-Treating every failure as a blanket instruction to “try again” either re-sends a non-idempotent provisioning call after an ambiguous timeout or tears down a healthy test environment `env_r18_01` when only a local configuration field had the wrong type. Separating “try again” by the evidence each failure leaves behind yields five distinct choices, because forward repair splits into two forms while retry, compensation, and escalation each remain one. A transport retry repeats the same logical operation under an established repeat contract. Forward repair takes two forms. Resampling requests an entirely fresh candidate proposal from the model, while feedback-based repair\index{Forward recovery!diagnostic feedback} [@madaan2023selfrefine; @shinn2023reflexion] supplies targeted diagnostics to prompt a revised proposal. Compensation executes registered actions to establish fallback postconditions, and escalation transfers decision authority or unresolved obligations to an authorized supervisor. @Tbl-vol3-recovery-comparison separates these choices by the evidence they require and the obligations that remain on the runtime.
+Treating every failure as a blanket instruction to “try again” either re-sends a non-idempotent provisioning call after an ambiguous timeout or tears down a healthy test environment `env_r18_01` when only a local configuration field had the wrong type. Separating “try again” by the evidence each failure leaves behind yields five distinct choices, because forward repair splits into two forms while retry, compensation, and escalation each remain one. A transport retry repeats the same logical operation under an established repeat contract. In forward repair, resampling requests an entirely fresh candidate proposal from the model, while feedback-based repair\index{Forward recovery!diagnostic feedback} [@madaan2023selfrefine; @shinn2023reflexion] supplies targeted diagnostics to prompt a revised proposal. Compensation executes registered actions to establish fallback postconditions, and escalation transfers decision authority or unresolved obligations to an authorized supervisor. @Tbl-vol3-recovery-comparison separates these choices by the evidence they require and the obligations that remain on the runtime.
 
 | Choice                      | Appropriate basis                                                                                      | Obligation that remains                                                      |
 |:----------------------------|:-------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------|
@@ -722,7 +726,11 @@ A **commitment region**\index{Commitment region!definition} encompasses the span
 
 [^fn-pivot-subtransaction-origin]: **Pivot subtransaction**\index{Pivot action!historical lineage}: The term comes from multidatabase transaction models, which classified each subtransaction as compensatable, retriable (guaranteed to commit after finitely many resubmissions), or pivot (neither), allowed at most one pivot per global transaction, and required commits in the order compensatable, pivot, retriable [@mehrotra1992transaction]. The commitment region keeps that order: compensable preparation first, one pivot, then follow-up duties that can only be retried or handed off.
 
-Before the pivot, the agent must preserve the necessary artifacts and validate their versions and dependencies. The runtime must assign an owner to each follow-up duty and set its budget and deadline. It records those duties and limits\index{Commitment region!durable preparation} alongside the authorized intent, resource reservations, and recovery metadata under the failure-domain contract of @sec-vol3-durable-execution-ack-failure-domain. Only after that record is durable does the pivot action face its final admission check at dispatch time.
+Before the pivot, the agent must preserve the necessary artifacts and validate their versions and dependencies. The runtime must assign an owner to each follow-up duty and set its budget and deadline. It records those duties and limits\index{Commitment region!durable preparation} alongside the authorized intent, resource reservations, and recovery metadata under the declared failure-domain contract. Only after that record is durable does the pivot action face its final admission check at dispatch time.
+
+::: {.column-margin .margin-pointer}
+↩ How to choose a storage acknowledgment that covers the declared failures is established in @sec-vol3-durable-execution-ack-failure-domain.
+:::
 
 Limiting each region to a single pivot is an architectural discipline. It does not restrict an entire task trajectory to one irreversible action. When a complex workload requires several independent state changes, the plan decomposes into a sequence of distinct commitment regions\index{Commitment region!multiple irreversible actions}.
 
@@ -965,7 +973,7 @@ A **semantic watchdog**\index{Semantic watchdog!definition} is a runtime policy 
 Static limits, such as the repair cap on a single repair episode or cumulative token and financial budgets, bound worst-case resource exposure across the entire trajectory. The harness already ends a runaway retry loop once its next call no longer fits the budget, and it steers, restricts, and then finalizes as headroom shrinks. Those stages respond to consumption, and consumption says nothing about progress. A semantic watchdog supplies the missing evidence, so it can end the loop earlier. Even if an agent still possesses 80 percent of its turn allowance, continuing a detected non-progress pattern wastes both time and money. Watchdog heuristics operate strictly within existing budget envelopes\index{Semantic watchdog!hard budget limits}, so a permissive or malfunctioning detector can never grant an agent more attempts than its hard budget ceilings permit.
 
 ::: {.column-margin .margin-pointer}
-↩ The runaway retry loop and the steer, restrict, and finalize stages that respond to consumed budget are established in @sec-vol3-harness-staged-escalation.
+↩ The runaway retry loop and the steer, restrict, and finalize stages that respond to consumed budget are established in @sec-vol3-controlplane-accounting.
 :::
 
 ### Progress evidence {#sec-vol3-failure-recovery-progress-evidence}
@@ -1018,10 +1026,6 @@ Workspace digests and verification metrics track candidate state after execution
 :::
 
 When each call to a stateless foundation model API resends the growing conversation history, tool inputs, and environment responses, every extra turn before the detector flags a loop requires more input tokens than the preceding turn. If each turn appends a fixed number of tokens without context pruning, each prompt grows linearly and the cumulative input grows quadratically with the number of turns\index{Runaway retry loop!quadratic prompt growth}. This is the append-only resend of @eq-vol3-trajectory-resend applied from the loop's first turn. Napkin math \ref{nbk-12-loop-cost} prices this compounding overhead by contrasting a trajectory governed solely by a generous turn ceiling with one terminated promptly by a semantic watchdog.
-
-::: {.column-margin .margin-pointer}
-↩ Prefix cache reuse across turns is established in @sec-vol3-kvcache-radix-tree.
-:::
 
 ```{python}
 #| echo: false
@@ -1264,7 +1268,7 @@ $$\BreakerCooldownInterval \leftarrow \min(2\,\BreakerCooldownInterval,\, \Maxim
 
 ensuring that an uncooperative or persistently degraded dependency receives geometrically fewer probe attempts up to the ceiling $\MaximumBreakerCooldownInterval$. If a delayed response from an earlier probe generation eventually succeeds, that late arrival can settle its own operation record and its charges, but the generation guard prevents it from closing the newly reopened breaker or usurping a newer trial's slot.
 
-A probe is a concrete network operation, not a cost-free diagnostic abstraction. It must pass normal admission checks and follow a safe operational contract. A supported read-only status query serves well as a probe, but issuing a resource-creation request under the label of a health probe risks creating orphaned remote state. Because a successful probe proves only that the service handled a single isolated request, the gateway must also restore regular traffic gradually under rate-limiting and concurrency constraints. @Fig-vol3-circuit-breakers illustrates transitions across the three breaker states (`CLOSED`, `OPEN`, `HALF_OPEN`). Failure rates trip the breaker, atomic probe slots govern trial execution, generation counters fence out late responses, and consecutive probe failures double the cooldown interval ($\BreakerCooldownInterval$) up to its maximum ceiling.
+A probe is a concrete network operation, not a cost-free diagnostic abstraction. It must pass normal admission checks and follow a safe operational contract. A supported read-only status query serves well as a probe, but issuing a resource-creation request under the label of a health probe risks creating orphaned remote state. Because a successful probe proves only that the service handled a single isolated request, the gateway must also restore regular traffic gradually under rate-limiting and concurrency constraints. @Fig-vol3-circuit-breakers illustrates transitions across the three breaker states (`CLOSED`, `OPEN`, `HALF_OPEN`).
 
 ::: {#fig-vol3-circuit-breakers data-explore="original-v3-circuit-breakers" data-explore-key="vol3:fig-vol3-circuit-breakers" fig-env="figure" fig-pos="htb" fig-cap="**Scoped Breaker Transitions**: The breaker trips from `CLOSED` to `OPEN` only when the window holds at least $\BreakerMinimumSampleCount$ classified outcomes and their failure fraction reaches $\BreakerTripThreshold$, as in @eq-vol3-breaker-trip. After the cooldown, one probe slot is claimed atomically; only a result from the current generation may close the breaker, while a failed probe reopens it and advances `breaker_generation`. In the policy shown, a failed probe also lengthens the cooldown up to its cap. A late result from an older generation can settle its own operation in the operation table without changing the breaker state. Thresholds and cooldowns are policy parameters." fig-alt="State diagram inside a dashed boundary labeled one dependency scope. Three state boxes: CLOSED, ordinary guards; OPEN, new calls withheld; HALF_OPEN, one probe slot. A red arrow from CLOSED to OPEN is labeled W size at least n min and r at least r trip. An amber arrow from OPEN to HALF_OPEN is labeled T cool elapsed, slot claimed atomically. A green arrow from HALF_OPEN to CLOSED is labeled current-generation probe succeeds. A red arrow from HALF_OPEN back to OPEN is labeled probe fails or times out, advance breaker_generation, lengthen cooldown. Below the boundary, a dotted box, late probe result from an older generation, has a dashed arrow to a box labeled operation table, settles, no transition. Beside it, the update T cool becomes the minimum of twice T cool and T cool max sits above five same-color horizontal bars, labeled per failed probe, with a downward arrow marking successive failed probes; the bars double in length and then stop at a dashed line labeled cap."}
 ![](images/svg/fig-vol3-circuit-breakers.svg)
@@ -1353,7 +1357,11 @@ Retries to a stalled code-formatting service can occupy every worker in the shar
 
 A bulkhead must name the physical resource it limits. Blocking worker threads, asynchronous event handles, open TCP sockets, retained payload buffers, and remote job reservations are different resource pools. Switching an agent engine from synchronous threads to asynchronous coroutines frees operating system threads, but an unresolved asynchronous call still consumes file descriptors\index{Bulkhead isolation!asynchronous resource pools}, socket buffers, and heap memory for in-flight context. Effective bulkheads therefore set an explicit limit for each bottleneck resource.
 
-Suppose each call to the stalled service holds one worker from dispatch until a fixed timeout. At any instant, the blocked workers are those handling calls dispatched during the preceding timeout interval. In a stable system, Little's law (@sec-vol3-kv-workload-dynamics) gives the mean number of blocked workers\index{Little's law!blocked worker occupancy} as the product of the dispatch rate and the mean time each call holds a worker.
+Suppose each call to the stalled service holds one worker from dispatch until a fixed timeout. At any instant, the blocked workers are those handling calls dispatched during the preceding timeout interval. In a stable system, Little's law gives the mean number of blocked workers\index{Little's law!blocked worker occupancy} as the product of the dispatch rate and the mean time each call holds a worker.
+
+::: {.column-margin .margin-pointer}
+↩ How Little's law relates arrival rate and residence time to mean occupancy is established in @sec-vol3-kv-workload-dynamics.
+:::
 
 To estimate worker demand, suppose every offered request could start on arrival. With smooth, sustained traffic, the dependency would need about as many workers as there are arrivals in one timeout interval. In a shared pool with no per-dependency cap, the estimated number of blocked workers is the smaller of the number needed and the number in the pool\index{Bulkhead isolation!worker demand approximation}. Here $\ArrivalRate$ denotes the offered request rate, $\BlockingCallTimeout$ the timeout, and $\SharedPoolWorkerCount$ the pool size:
 
@@ -1544,7 +1552,11 @@ Asking the suspect agent to release `env_r18_01` would give a potentially compro
 
 [^fn-failsafe-defaults-hold]: **Fail-safe defaults**\index{Fail-safe defaults!incident hold}: Saltzer and Schroeder argued for basing access decisions on permission\index{Saltzer, Jerome H.!fail-safe defaults}\index{Schroeder, Michael D.!fail-safe defaults} rather than exclusion because the two designs tend to fail differently: a mistake in a permission-based mechanism tends to refuse a legitimate request, which someone notices and reports, while a mistake in an exclusion-based one tends to grant access, which may go unnoticed [@saltzer1975]. An incident hold inherits that asymmetry. A wrongly held trajectory costs time and surfaces in review, whereas a wrongly admitted action may be irreversible.
 
-The supervisor records the incident directive on the trajectory and sets `pending_control`, even if a watchdog has already set the flag. The incident hold\index{Incident containment!guarded pause} immediately blocks admission and withdraws eligibility from active outputs and held proposals. Under the record lock, the supervisor moves the trajectory through `READY` to `PAUSED` as in @sec-vol3-agent-harness-pause-entry. An unrecoverable task goes directly to `FINALIZING`.
+The supervisor records the incident directive on the trajectory and sets `pending_control`, even if a watchdog has already set the flag. The incident hold\index{Incident containment!guarded pause} immediately blocks admission and withdraws eligibility from active outputs and held proposals. Under the record lock, the supervisor moves the trajectory through `READY` to `PAUSED`. An unrecoverable task goes directly to `FINALIZING`.
+
+::: {.column-margin .margin-pointer}
+↩ How the record lock prevents admission during the transition through `READY` to `PAUSED` is established in @sec-vol3-agent-harness-pause-entry.
+:::
 
 Containment decisions must be pushed all the way to the dispatch boundaries that enforce them. Revoking a capability grant inside the control record accomplishes nothing if a downstream dispatch adapter continues to honor an unexpired token\index{Capability!revocation at dispatch}. While suspending a local thread halts that thread's execution on that node, it cannot claw back network packets already in flight, guarantee that a remote worker has ceased computation, or invalidate credentials already distributed to third-party endpoints. Actual cancellation and revocation depend on the operational semantics and APIs of the affected services. The supervisor must therefore record three distinct states: which restrictions were requested, which have been confirmed\index{Incident containment!downstream enforcement evidence} by downstream services, and which remain uncertain. A 2012 trading failure shows what happens when no such external hold exists and operators improvise recovery against a live production system.
 
@@ -1635,10 +1647,6 @@ Engineers who later analyze and repair the damage work from the incident record,
 ### Affected artifacts {#sec-vol3-failure-recovery-affected-artifacts}
 
 Stopping a compromised trajectory's next tool call does not stop another agent or a deployment pipeline from reading a summary, memory entry, or candidate patch that the compromised run already wrote. Incident quarantine therefore operates under different constraints than data provenance and confidentiality tracking. Provenance traces the origin of an object, and confidentiality restricts who may read it. An incident disposition governs whether a specific version of an artifact\index{Artifact quarantine!operational trust} is trustworthy enough for continued operational use. For example, a trusted internal test fixture can remain strictly confidential without suffering data corruption, whereas a publicly generated task summary may require immediate quarantine if prompt injection embedded an adversarial instruction into its text.
-
-::: {.column-margin .margin-pointer}
-⇄ **Contrast:** Integrity provenance and confidentiality, established in @sec-vol3-security-integrity-confidentiality, govern where data came from and who may receive it; an incident disposition governs whether an artifact version may still be used.
-:::
 
 When containment trips, the runtime computes a conservative dependency closure, the set of all artifacts that may be tainted\index{Artifact quarantine!dependency closure}. It draws on prompt context histories, workspace modifications, derived objects, and recorded tool calls. The closure must reach back in time, because contamination usually begins before the violation is detected. When the audit log cannot show exactly when the compromise began and ended, the runtime expands the blast radius\index{Blast radius!uncertain compromise interval} to include all potentially affected artifacts and explicitly logs that uncertainty. Every artifact inside this boundary remains frozen until trusted evidence verifies it.
 
@@ -1748,10 +1756,6 @@ Three interaction rules keep coincident faults from colliding across those two s
 3. **Cleanup traffic under an open dependency breaker**: If the breaker for ordinary releases is `OPEN`, the recovery service must wait until that scope admits `release_test_env_r18` or hand off the duty by the deadline. It can use a separate administrative route only if its grant covers that route and the route's own quota, bulkhead, and breaker permit the call.
 
 This composition assumes that durably acknowledged history and authoritative storage artifacts survive worker crashes and the loss of ephemeral local volumes. Return to the replacement worker that opened the chapter and the crash worksheet it inherits. The surviving runtime reads the published checkpoint at $\CheckpointLogPosition$, which binds the record snapshot `record_R_ckpt` to the immutable workspace snapshot `ws_r18`. Folding the durable event suffix\index{Checkpoint!reconstruction of unsettled work}, it finds the admitted intent to run `test_r18` under attempt `attempt1` but no settlement or completion record. The executor's job handle\index{Job handle!survival after worker crash} `job_tests_18` survives only if its acknowledgment was flushed before the crash. The test may never have started. The runtime therefore keeps the reservation and a named owner for `test_r18` until evidence settles that operation.
-
-::: {.column-margin .margin-pointer}
-↩ Reconstructing the crash worksheet, with checkpoint `record_R_ckpt`, operation `test_r18`, and the flush condition for job handle `job_tests_18`, is established in @sec-vol3-persistence-migration.
-:::
 
 ### Outstanding effects worksheet {#sec-vol3-synthesis-trace}
 

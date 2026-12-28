@@ -119,7 +119,11 @@ Reader can: >-
   Identify which outcomes remain possible when an authorized call times out without a reply.
 -->
 
-An agent asked to restart a container on a staging server, the kind of infrastructure change the remediation agent (@sec-vol3-intro-lighthouses) makes, emits a short tool call. The host runtime checks the call against the tool's schema, confirms that this session may restart that container, and sends `POST /containers/srv-stage-04/restart`. Two seconds later the socket times out. The request may have been lost or delayed. The server may still be restarting the container, may have stopped after changing only part of the configuration, or may have completed the restart and sent a reply that never arrived. A retry could restart healthy workers, and the first attempt can still take effect after the timeout.
+An agent asked to restart a container on a staging server, the kind of infrastructure change the remediation agent makes, emits a short tool call. The host runtime checks the call against the tool's schema, confirms that this session may restart that container, and sends `POST /containers/srv-stage-04/restart`. Two seconds later the socket times out. The request may have been lost or delayed. The server may still be restarting the container, may have stopped after changing only part of the configuration, or may have completed the restart and sent a reply that never arrived. A retry could restart healthy workers, and the first attempt can still take effect after the timeout.
+
+::: {.column-margin .margin-pointer}
+↩ How the remediation agent diagnoses production incidents and changes live infrastructure is established in @sec-vol3-intro-lighthouses.
+:::
 
 ::: {.column-margin}
 ![](images/svg/hsa_locator_a.svg){width="100%" fig-alt="H·S·A locator with only the Authority axis lit in purple; Horizon and State axes gray."}
@@ -196,7 +200,11 @@ Those four host-side stages still cannot complete every check on their own, beca
 ![](images/svg/tool_call_loop.svg)
 :::
 
-When the serving interface returns native structured call blocks\index{Tool call!structured and free-text parsing}, the runtime extracts the proposed operation and arguments directly. When a model emits proposals within unstructured free text, the runtime must first detect and parse those fragments before validation can proceed. Constrained decoding eliminates syntactic parsing failures in a completed output by enforcing grammar rules directly during token generation\index{Grammar-constrained decoding!tool-call syntax}, although a response cut off at the output limit can still end mid-structure (@sec-vol3-foundation-model-structural-guarantee-scope). Even complete, well-formed syntax never establishes operational safety. Whether the target resource exists, whether the observed version remains current, and whether the current session holds execution privileges depend on live state that no decoding grammar can verify.
+When the serving interface returns native structured call blocks\index{Tool call!structured and free-text parsing}, the runtime extracts the proposed operation and arguments directly. When a model emits proposals within unstructured free text, the runtime must first detect and parse those fragments before validation can proceed. Constrained decoding eliminates syntactic parsing failures in a completed output by enforcing grammar rules directly during token generation\index{Grammar-constrained decoding!tool-call syntax}, although a response cut off at the output limit can still end mid-structure. Even complete, well-formed syntax never establishes operational safety. Whether the target resource exists, whether the observed version remains current, and whether the current session holds execution privileges depend on live state that no decoding grammar can verify.
+
+::: {.column-margin .margin-pointer}
+↩ How constrained decoding guarantees the syntax of a completed output, and which checks it leaves open, is established in @sec-vol3-foundation-model-structural-guarantee-scope.
+:::
 
 ### Complete mediation {#sec-vol3-tool-calling-complete-mediation}
 
@@ -345,15 +353,11 @@ A string formatted as a file path does not constitute a confined resource refere
 
 Grammar-guided decoding does not change this division of labor, which instantiates the typed action contract (principle \ref{pri-vol3-strict-action-abi})\index{Principle!typed action contract}. The contract admits a call to the environment only after validation, precondition, and authorization checks, with the version precondition enforced together with the mutation rather than during an earlier read.
 
-::: {.column-margin .margin-pointer}
-↩ The structural guarantee of grammar-guided decoding, and the reference and permission checks it leaves open, are established in @sec-vol3-foundation-model-structural-guarantee-scope.
-:::
-
 ### Conditional updates {#sec-vol3-tool-calling-conditional-updates}
 
 An earlier read confirmed only that `src/pool.py` matched revision `r17` at the instant of observation. Another agent or background process can edit the file while the model generates its patch. Even if the host checks the version again just before dispatch and finds `r17`, another writer can save a change while the request is on its way to the storage service. An unconditional write would silently overwrite that change.
 
-The `expected_version` parameter links the retrieval contract (@sec-vol3-persistent-governance) to the write contract. The storage service must compare the current revision with `expected_version` and write the replacement only if they match, with no opportunity for another writer to intervene. This atomic **conditional update**\index{Conditional update!definition} is the storage equivalent of a hardware compare-and-swap (CAS) primitive.[^fn-optimistic-validation-tools] In this example, the workspace source service resolves the target file, checks the revision, writes the new content on a match, and publishes the resulting revision token within a single coordination boundary. If the service cannot check the version and apply the change in one step, the runtime must withhold the edit.
+The `expected_version` parameter links the retrieval contract, under which a read reports the version it observed, to the write contract. The storage service must compare the current revision with `expected_version` and write the replacement only if they match, with no opportunity for another writer to intervene. This atomic **conditional update**\index{Conditional update!definition} is the storage equivalent of a hardware compare-and-swap (CAS) primitive.[^fn-optimistic-validation-tools] In this example, the workspace source service resolves the target file, checks the revision, writes the new content on a match, and publishes the resulting revision token within a single coordination boundary. If the service cannot check the version and apply the change in one step, the runtime must withhold the edit.
 
 [^fn-optimistic-validation-tools]: **Optimistic validation under contention**: The expected-version check is commit-time validation from optimistic concurrency control\index{Optimistic concurrency control!conditional update}, applied to one file. What is new at the tool boundary is the price of a conflict: each failed validation costs the agent a fresh read and a new proposal, paid in model turns rather than in microseconds.
 
@@ -491,11 +495,7 @@ This exploit succeeded because three distinct conditions coincided:
 2. The agent held ambient authority broader than its active task required.
 3. The runtime provided tools capable of public mutations.
 
-Eliminating any single condition breaks the attack chain. The second condition is the classic *confused deputy* problem [@hardy1988confused], which the introduction glossed as the hazard of authority that comes from where a program runs rather than from the request it serves. The tool boundary is the first place the runtime must defeat it mechanically.
-
-::: {.column-margin .margin-pointer}
-↩ The confused deputy, glossed alongside zero ambient authority, is established in @sec-vol3-intro-fail-plausible.
-:::
+Eliminating any single condition breaks the attack chain. The second condition is the classic *confused deputy* problem [@hardy1988confused], the hazard of authority that comes from where a program runs rather than from the request it serves. The tool boundary is the first place the runtime must defeat it mechanically.
 
 ::: {#dfn-confused-deputy .callout-definition title="Confused deputy"}
 
@@ -574,7 +574,7 @@ Reader can: >-
 
 The staging restart `POST /containers/srv-stage-04/restart` passed authorization before the socket timed out. If the first request already took effect, a second one could restart healthy workers. A client-side timeout[^fn-rpc-call-semantics] records only that the caller stopped waiting for a response\index{Timeout!remote execution uncertainty}. It does not establish whether the endpoint executed the operation [@birrell1984rpc]. The runtime must first check whether the task's policy permits a retry. Even then, settlement before retry (principle \ref{pri-vol3-exactly-once-settlement})\index{Principle!settlement before retry} requires the runtime to establish that repetition is safe. The operation may be harmless to repeat, or the endpoint may suppress duplicate requests. Otherwise, the runtime needs evidence that the first attempt had no effect and can no longer take effect.
 
-[^fn-rpc-call-semantics]: **Once or not at all**: The remote-procedure-call guarantee\index{Remote procedure call!failure semantics} that a failed call executed either once or not at all, met for model calls in @sec-vol3-foundation-model-request-specification, holds only when the implementation suppresses duplicate requests, and it does not exclude a partial effect\index{Remote procedure call!partial effects}. The price of uncertainty also changes for a tool call: a timed-out generation at worst wastes a bill, whereas a timed-out mutation may already have changed the world. An agent runtime must therefore preserve the uncertain outcome as an explicit, unsettled status rather than collapsing it into a conventional failure that invites an immediate retry.
+[^fn-rpc-call-semantics]: **Once or not at all**: The remote-procedure-call guarantee\index{Remote procedure call!failure semantics} that a failed call executed either once or not at all holds only when the implementation suppresses duplicate requests, and it does not exclude a partial effect\index{Remote procedure call!partial effects}. The price of uncertainty also changes for a tool call: a timed-out generation at worst wastes a bill, whereas a timed-out mutation may already have changed the world. An agent runtime must therefore preserve the uncertain outcome as an explicit, unsettled status rather than collapsing it into a conventional failure that invites an immediate retry.
 
 ::: {#dfn-uncertain-outcome .callout-definition title="Uncertain outcome"}
 
@@ -626,7 +626,11 @@ Suppose the first request to set `timeout_ms` times out and the retry succeeds. 
 
 The repair's conditional update\index{Conditional update!commit attribution} illustrates the limits of setting a desired state (@tbl-vol3-tool-idempotency). Suppose the endpoint checks versions but does not deduplicate requests. The agent submits a patch against `r17` and the reply is lost. If the first attempt installed `r18`, the atomic version check rejects a repeat against `r17` before it can overwrite later edits. A competing writer could also have produced `r18`, so the conflict alone cannot identify who committed the change. With the deduplication contract of @sec-vol3-tool-calling-operation-ids, the endpoint recognizes a retry by its original operation ID and returns the retained result of a completed attempt. A result recording the commit of `r18` establishes that this operation made the change. It does not say which attempt did, since the retry could have committed it. Identifying the attempt requires a record linking the commit to the fresh attempt ID assigned to each transmission.
 
-The authority levels $\AuthorityExposureLevel_0$ through $\AuthorityExposureLevel_3$ defined in @sec-vol3-intro-hsa classify actions by their consequences in the task environment. Repeat behavior, by contrast, governs what a second execution would do after an ambiguous failure. Even a harmless repeat requires permission. @Tbl-vol3-tool-dispatch-policy pairs the checks before dispatch with the decision the runtime must make after a lost reply for each side-effect class. Here settlement before retry means establishing that repetition is safe even if the first attempt's outcome remains unknown.
+The authority levels $\AuthorityExposureLevel_0$ through $\AuthorityExposureLevel_3$ classify actions by their consequences in the task environment. Repeat behavior, by contrast, governs what a second execution would do after an ambiguous failure. Even a harmless repeat requires permission. @Tbl-vol3-tool-dispatch-policy pairs the checks before dispatch with the decision the runtime must make after a lost reply for each side-effect class. Here settlement before retry means establishing that repetition is safe even if the first attempt's outcome remains unknown.
+
+::: {.column-margin .margin-pointer}
+↩ The H·S·A authority levels and how the same action can change class across environments are established in @sec-vol3-intro-hsa.
+:::
 
 | Side-effect class                                   | Pre-dispatch requirement                                                                                                              | Policy after an uncertain outcome                                                                                     |
 |:----------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------|
@@ -728,6 +732,10 @@ The contract must also govern concurrent and interleaved requests. If a duplicat
 
 A deduplication contract is incomplete without an explicit retention window\index{Endpoint deduplication!retention window}. Endpoints must publish how long they retain operation IDs and cached results, as well as how they handle delayed requests that arrive after that retention boundary has elapsed. Once the retention window expires, an endpoint may treat a resubmitted operation ID as a brand-new request, which reintroduces the risk of duplicate execution. An idempotency token prevents duplicate execution only when paired with active endpoint deduplication, durable coupling between side effects and result records, and an unambiguous retention schedule. The tool runtime must never assume stronger guarantees than the underlying interface explicitly provides.
 
+::: {.column-margin .margin-pointer}
+↪ The endpoint’s deduplication states, retention rules, and separate capability checks are developed in @sec-vol3-app-b-idempotency-leases.
+:::
+
 ::: {#fig-vol3-idempotency-flow data-explore="original-v3-idempotency-flow" data-explore-key="vol3:fig-vol3-idempotency-flow" fig-env="figure" fig-pos="htb" fig-cap="**One Operation, Many Attempts**: The runtime creates the operation ID once and gives each attempt a fresh attempt ID. After a timeout it follows the loop only if the task permits a retry and the endpoint will still recognize the ID on arrival. Otherwise the effect remains unresolved. The endpoint looks up the ID for this caller and resource within the retention window. A completed operation returns its stored result, a running one returns pending status, and a changed payload causes a conflict. Only an unseen ID leads to execution. The endpoint claims it atomically so a concurrent duplicate finds the operation still running. Recording the result inside the same transaction boundary, where the effect permits one, keeps a crash from leaving an applied effect without the record that deduplicates its retries." fig-alt="Two-part flow diagram. On the left, a runtime column: admit intent creates the op ID once; attempt k, drawn as a stack of cards, keeps the same op ID with a new attempt ID; the red Timeout box reads effect unknown. The arrow back to the attempt is labeled retry permitted, ID valid on arrival. A dashed arrow leads to Unresolved, labeled retry unavailable. A request arrow goes to an endpoint lookup of the op ID scoped to caller, resource, and retention window, and a dashed reply returns. The lookup fans out to four outcomes: completed returns the retained result, still running returns a pending status, payload differs is an ID conflict, and not found claims the ID and executes. A bracket marks the first three as no new effect; only not found continues into a dashed box labeled one transaction, which holds apply effect followed by record result."}
 ![](images/svg/idempotency_nonce_execution_flow.svg)
 :::
@@ -763,10 +771,6 @@ Suppose a stalled worker sends a write after the runtime has handed the task to 
 
 ::: {.column-margin .margin-pointer}
 ↪ Leases, fencing tokens, and how a replacement worker excludes a stale owner's delayed writes are developed in @sec-vol3-durable-execution-availability-ownership.
-:::
-
-::: {.column-margin .margin-pointer}
-↪ Endpoint deduplication state models, retention windows, and capability checks separating operation identity from authorization are collected for reference in @sec-vol3-app-b-idempotency-leases.
 :::
 
 ### Reconciliation {#sec-vol3-tool-calling-reconciliation}
@@ -1194,7 +1198,11 @@ When an automated repair agent launches an extensive regression test suite, it r
 
 The choice between blocking on a call and returning a background handle decides when the caller regains control, and work that continues in the background must then be kept from conflicting with later edits. If the only thread that handles cancellation blocks on a five-minute integration build, the host cannot respond to cancellation requests. Returning a handle immediately lets the agent edit `src/pool.py` while the tests run. If the tests read the same working copy, they may see the edit. A synchronous tool interface, which blocks the caller until execution finishes and returns the final result directly, fits sub-second database lookups or local checks where the agent cannot proceed without the answer. Even then, worker threads must monitor process heartbeats, stream partial output, and enforce timeouts without freezing the control plane. An asynchronous interface instead decouples job submission from job completion. It returns a handle representing the pending task, alongside methods to inspect its status, stream intermediate observations, or await termination. This separation allows the agent trajectory to suspend cleanly without burning model inference cycles, or to continue executing independent tasks concurrently, provided the runtime isolates the background job within a fixed snapshot or copy-on-write workspace\index{Asynchronous tool dispatch!workspace isolation} so concurrent edits cannot contaminate the run.
 
-While the trajectory is suspended waiting for a background job, the model generates no tokens for it. The serving side of the tool-wait problem\index{Tool-wait problem!background execution} named in @sec-vol3-intro-execution-lifecycle is then a question of what to do with the trajectory's KV cache state\index{KV cache!background job suspension}. The serving engine can keep, move, or discard that state under the policies of @sec-vol3-kvcache-swapping while the job continues. An open HTTP connection or a blocked synchronous socket ties up network resources and gives no guarantee that the cache state will survive. When the job finishes and the trajectory resumes, the runtime constructs the next prompt. The serving engine can restore attention state from a cached prefix or recompute it if the prefix is no longer available.
+While the trajectory is suspended waiting for a background job, the model generates no tokens for it. The serving side of the tool-wait problem\index{Tool-wait problem!background execution} is then a question of what to do with the trajectory's KV cache state\index{KV cache!background job suspension}. The serving engine can keep, move, or discard that state while the job continues. An open HTTP connection or a blocked synchronous socket ties up network resources and gives no guarantee that the cache state will survive. When the job finishes and the trajectory resumes, the runtime constructs the next prompt. The serving engine can restore attention state from a cached prefix or recompute it if the prefix is no longer available.
+
+::: {.column-margin .margin-pointer}
+↩ The trade-off between retaining, moving, and rebuilding attention state during a tool wait is established in @sec-vol3-kvcache-swapping.
+:::
 
 ### Job handles {#sec-vol3-tool-calling-async-escrow}
 
@@ -1543,7 +1551,11 @@ Static and selected catalogs also interact differently with prefix caching in se
 
 The dollar saving depends on which catalog the serving engine can reuse. Suppose both the full catalog and a selected subset stay cached at `{python} ObservationBudget.cached_fraction_pct_str` of the uncached price, as assumed in napkin math \ref{nbk-07-observation-budget}. The dollar value of the tokens that selection releases in napkin math \ref{nbk-07-memory-footprint-and-prefill-latency} then shrinks by the same factor of `{python} ObservationBudget.cached_discount_str`, while the released context capacity stays unchanged. If the full catalog stays cached but a change in the selection makes the entire subset uncached, billing `{python} ToolkitCatalogBudget.selected_total_str` uncached tokens costs more in dollars than billing all `{python} ToolkitCatalogBudget.static_tokens_str` cached tokens, even before counting downstream cache invalidation. Under these prices, the smaller catalog can leave more room for test output and still cost more.
 
-A hybrid strategy applies the change-rate ordering of @sec-vol3-context-engineering-staging to the catalog, placing an immutable core of common descriptors in the stable root of the prompt and appending task-specific additions later. Removing an earlier temporary tool definition still alters the prompt prefix for subsequent turns, invalidating the cached state of the assistant responses and observations that followed it. Even so, the runtime must not retain obsolete or revoked definitions merely to preserve a cache hit, because doing so exposes outdated interfaces to the model.
+A hybrid strategy orders the catalog by how often its parts change, placing an immutable core of common descriptors in the stable root of the prompt and appending task-specific additions later. Removing an earlier temporary tool definition still alters the prompt prefix for subsequent turns, invalidating the cached state of the assistant responses and observations that followed it. Even so, the runtime must not retain obsolete or revoked definitions merely to preserve a cache hit, because doing so exposes outdated interfaces to the model.
+
+::: {.column-margin .margin-pointer}
+↩ How change-rate ordering divides the prompt into root, trunk, and leaf is established in @sec-vol3-context-engineering-staging.
+:::
 
 ### Tool granularity {#sec-vol3-tool-calling-granularity}
 
