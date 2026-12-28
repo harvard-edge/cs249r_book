@@ -3811,10 +3811,6 @@ The capacity examples use the reference serving replica, a `{python} InferenceSe
 
 The attention layout sets the cost of each cached token. In grouped-query attention (GQA), several query heads share a set of keys and values. The reference Llama-family `{python} KVCacheCalc.parameters_b_str` models use `{python} KVCacheCalc.gqa_heads_word_str` KV heads. The comparison in @sec-inference-scale-kv-cache-compression-943a holds the other dimensions fixed and gives each of the `{python} KVCacheCalc.heads_str` query heads its own keys and values under multi-head attention (MHA). GQA then needs one `{python} KVCacheCalc.head_fraction_word_str` of the MHA cache.
 
-::: {.column-margin .margin-pointer}
-↩ The reference serving replica, a `{python} InferenceSetup.model_b_str` model on one `{python} InferenceSetup.node_word_str`-GPU H100 node, is established in @sec-performance-engineering-fleet-capacity.
-:::
-
 ### The KV cache wall and memory capacity {#sec-inference-scale-kv-cache-wall}
 
 ```{python}
@@ -4494,6 +4490,10 @@ class CommonPrompt:
 ```
 
 Recomputing the same `{python} CommonPrompt.tokens_str`-token system prompt, few-shot example block, or shared document on every arriving request burns prefill compute and fills HBM with identical copies of the same key-value tensors. Because many LLM workloads prepend those shared prefixes\index{Prefix caching!prompt sharing} across thousands of concurrent queries, prefix caching stores the prefix's KV-cache blocks once and shares them across compatible requests. Reuse requires the same token prefix and the same model computation, including any task-specific weight adapter and other inputs that affect the cached state. Matching visible text alone is therefore insufficient. The cache key must distinguish those conditions, and the service must restrict sharing to the permitted users or tenants. In a separate example, two requests share a six-page prefix (@fig-prefix-caching). Both block tables map those pages to physical blocks B0–B5. Each request stores its suffix separately.
+
+::: {.column-margin .margin-pointer}
+↪ How first-token latency can reveal a shared prefix and why separate tenant caches can lower the hit rate are developed in @sec-security-privacy-shared-accelerators.
+:::
 
 ::: {#fig-prefix-caching fig-env="figure" fig-pos="htb" fig-cap="**Prefix Caching via Block Sharing**: PagedAttention enables efficient prefix caching by allowing multiple sequences' block tables to point to the same physical blocks for shared content. In this example, the system prompt is stored in blocks 0--5. Request A and Request B map their first six logical pages to these same physical blocks, storing only their unique suffixes in new blocks. Sharing reduces KV memory and repeated prefill computation for workloads with a common context." fig-alt="Three rows. Request A logical pages at top and Request B logical pages at bottom each begin with green shared-prefix pages P0, P1, P2, and P5, separated by an ellipsis, and green arrows from both rows point to the same green physical blocks B0 to B5 in the GPU HBM panel in the middle. Request A's gray suffix pages P6 and P7 point to private blocks B10 and B11, and Request B's gray suffix pages P6 to P8 point to private blocks B12 to B14."}
 
@@ -5259,7 +5259,7 @@ class ChunkedPrefillIterations:
 
 Even with chunked prefill, every hybrid step still forces active decode streams to wait while prompt chunks execute on the same GPU, and a single worker pool must compromise between prefill's compute-heavy parallelism and decode's bandwidth- and capacity-heavy layout. Disaggregation removes that compromise by giving each phase its own hardware pool, while the KV-cache sizing of @sec-inference-scale-kv-cache-wall sets the price of separating them. The cache that prefill builds is the exact payload that the network must hand off to the decode pool.
 
-Disaggregation partitions the serving pipeline into specialized physical tiers (@fig-disaggregated-serving). In the illustrated long-prompt, small-decode-batch regime, the compute-bound prefill pool and the bandwidth-bound decode pool are separated [@zhong2024distserve] and joined by a remote direct memory access (RDMA) KV-cache transfer. This keeps the phases from competing on one accelerator and permits independent parallelism and capacity plans. The prefill pool needs arithmetic throughput for its GEMMs. The decode pool needs memory bandwidth and capacity for weights and KV state, so it can benefit from weight quantization. Other batch or context sizes can change which resources bind.
+Disaggregation partitions the serving pipeline into specialized physical tiers (@fig-disaggregated-serving). In the illustrated long-prompt, small-decode-batch regime, the compute-bound prefill pool and the bandwidth-bound decode pool are separated [@zhong2024distserve] and joined by a remote direct memory access (RDMA) KV-cache transfer (@sec-network-fabrics-rdma). This keeps the phases from competing on one accelerator and permits independent parallelism and capacity plans. The prefill pool needs arithmetic throughput for its GEMMs. The decode pool needs memory bandwidth and capacity for weights and KV state, so it can benefit from weight quantization. Other batch or context sizes can change which resources bind.
 
 The handoff follows the same rule as prefix sharing (@sec-inference-scale-prefix-caching-8e8b). For exact reuse, the receiving worker needs the keys and values it would compute from the same prompt tokens, positions, weights, and adapter. It must also understand the cache format. If the pools partition the heads differently, the service may have to redistribute the pages.
 
@@ -6372,10 +6372,6 @@ where $\DeviceCount$ is the number of devices in the sharding group, $\Communica
 
 Tensor parallelism\index{Tensor parallelism!inference} [@shoeybi2019megatron] uses the column-row partitioning\index{Tensor parallelism!column-row partitioning} developed for training. In the feed-forward sublayer, each GPU holds a group of columns of the first weight matrix. These columns produce a slice of the intermediate activation. The same GPU holds the rows of the second weight matrix that multiply that slice, so the activation stays local. Each GPU now has a partial sum for every output element. One AllReduce adds those sums across GPUs, giving each device the full output without a collective between the two projections.
 
-::: {.column-margin .margin-pointer}
-↩ Column-row tensor partitioning and its two AllReduce operations per transformer block are established in @sec-distributed-training-systems-systems-tensor-parallelism-d76e.
-:::
-
 The attention computation partitions across heads, so with $\AttentionHeadCount$ heads and tensor-parallel degree $\TensorParallelDegree$ each device computes attention for $\AttentionHeadCount/\TensorParallelDegree$ of them when the head count divides evenly. Grouped-query attention with `{python} KVCacheCalc.gqa_heads_word_str` KV heads leaves `{python} PrecisionDividend.per_device_word_str` per device in an `{python} PrecisionDividend.degree_word_str`-way group. If the tensor-parallel degree exceeds the number of KV heads, implementations commonly replicate KV heads across devices\index{KV cache!tensor parallel sharding}, so a wider split no longer shrinks the cache on each device.
 
 ```
@@ -7136,7 +7132,11 @@ class Mixtral8x7BSpec:
 
 :::
 
-The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device. For a fixed collective schedule, placement, and network route, the message size determines the traffic on each link. Expert parallelism instead uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices. A popular expert can overload its host's receive port and delay work that needs its output (@sec-collective-communication-moe-dynamic-routing). Balancing the number of stored experts does not balance token traffic.
+The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device. For a fixed collective schedule, placement, and network route, the message size determines the traffic on each link. Expert parallelism instead uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices. A popular expert can overload its host's receive port and delay work that needs its output. Balancing the number of stored experts does not balance token traffic.
+
+::: {.column-margin .margin-pointer}
+↩ How the busiest receiver sets a lower bound on expert dispatch time is established in @sec-collective-communication-moe-dynamic-routing.
+:::
 
 Serving inherits training's balance controls without their guarantees. The auxiliary balancing loss\index{Auxiliary loss} shapes routing on training data, not on future traffic. The expert capacity factor\index{Capacity factor} caps accepted tokens per expert (1.25$\times$ is an illustrative setting), leaving the server to decide what happens to the excess. Dropping\index{Token dropping!capacity factor overflow} or rerouting it changes the model computation and needs quality validation, while expert buffering\index{Expert buffering} retains it at the cost of latency and queue capacity.
 
@@ -7152,7 +7152,11 @@ Expert parallelism couples state placement to input-dependent access. Embedding-
 
 ### Embedding sharding for recommendation systems {#sec-inference-scale-embedding-sharding-recommendation-systems-afde}
 
-Production recommendation models carry multi-terabyte embedding tables\index{Embedding table!recommendation scale} that cannot fit on any single server and would stall every ranking query if fetched over thousands of serial network hops. Meta's DLRM reference architecture applies model parallelism to those tables while scaling dense layers separately [@naumov2019deep], and serving inherits the row-wise, column-wise, and hybrid layouts that training uses to shard them (@sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821).
+Production recommendation models carry multi-terabyte embedding tables\index{Embedding table!recommendation scale} that cannot fit on any single server and would stall every ranking query if fetched over thousands of serial network hops. Meta's DLRM reference architecture applies model parallelism to those tables while scaling dense layers separately [@naumov2019deep], and serving inherits the row-wise, column-wise, and hybrid layouts that training uses to shard them.
+
+::: {.column-margin .margin-pointer}
+↩ How training partitions embedding tables by row, by column, or by both is established in @sec-distributed-training-systems-systems-parameter-servers-embedding-sharding-8821.
+:::
 
 What changes at serving time is the constraint the layout answers to. Training shards tables for sparse update throughput, while serving must finish every lookup within a per-request deadline\index{Embedding sharding!lookup deadline}. Popularity skew concentrates lookups on the shards that own hot keys\index{Embedding sharding!hot keys}, and under a latency SLO the slowest of those shards sets the tail of every request that touches it. Serving layouts therefore replicate or column-partition hot entries even at extra storage cost, keep the cold tail row-sharded, and batch lookups by destination shard so that one request does not wait on thousands of sequential round trips. Feature hashing offers another bound on table size by mapping an open-ended set of identifiers into a fixed number of rows, at the cost of collisions that force unrelated entities to share one vector.
 
@@ -7259,7 +7263,11 @@ The lighthouse lesson is that placing sparse embeddings and coordinating lookups
 
 ### Hybrid sharding strategies {#sec-inference-scale-hybrid-sharding-strategies-e605}
 
-Extending tensor parallelism across node boundaries stalls decode on slow inter-node AllReduces, while using pipeline parallelism alone leaves single-request latency untouched. Production systems therefore combine sharding strategies into hybrid sharding\index{Hybrid sharding!TP and PP combination}, using one axis to cut per-token latency inside a node, another to fit weights across nodes, and a third to route sparse components without forcing dense layers onto the wrong device. The combination of tensor and pipeline parallelism with data parallelism in training is established in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0, so the serving question is which axis buys latency. Tensor and pipeline parallelism combine when a model needs both memory distribution and latency reduction:
+Extending tensor parallelism across node boundaries stalls decode on slow inter-node AllReduces, while using pipeline parallelism alone leaves single-request latency untouched. Production systems therefore combine sharding strategies into hybrid sharding\index{Hybrid sharding!TP and PP combination}, using one axis to cut per-token latency inside a node, another to fit weights across nodes, and a third to route sparse components without forcing dense layers onto the wrong device. Training already combines tensor, pipeline, and data parallelism. The serving question is which axis buys latency. Tensor and pipeline parallelism combine when a model needs both memory distribution and latency reduction:
+
+::: {.column-margin .margin-pointer}
+↩ How training combines tensor, pipeline, and data parallelism is established in @sec-distributed-training-systems-systems-hybrid-parallelism-12a0.
+:::
 
 ```
 8 GPUs organized as 2 by 4 (pipeline stages by tensor parallel):
@@ -7335,7 +7343,7 @@ Communication overhead depends heavily on the interconnect technology, because e
 | **InfiniBand NDR** | `{python} InterconnectSpecs.ib_ndr_gbit_str` (`{python} InterconnectSpecs.ib_ndr_gb_str`) | `{python} InterconnectSpecs.ib_ndr_latency_str` |       Inter-node       |
 | **Ethernet 100G**  |    `{python} InterconnectSpecs.eth_gbit_str` (`{python} InterconnectSpecs.eth_gb_str`)    |   `{python} InterconnectSpecs.eth_latency_str`  | Inter-node (commodity) |
 
-: **Data-Center Interconnect Specifications**: Per-direction bandwidth, latency, and intended scope for NVLink (`{python} InterconnectSpecs.nvlink_bidir_bw_str` bidirectional aggregate on H100), PCIe Gen5, InfiniBand NDR, and 100G Ethernet, establishing the physical limits that bound achievable sharding speedups. The InfiniBand and Ethernet latencies are end-to-end values across several switch hops, so they exceed the single-hop startup latencies modeled in @sec-network-fabrics. {#tbl-inference-interconnect-specs}
+: **Data-Center Interconnect Specifications**: Per-direction bandwidth, latency, and intended scope for NVLink (`{python} InterconnectSpecs.nvlink_bidir_bw_str` bidirectional aggregate on H100), PCIe Gen5, InfiniBand NDR, and 100G Ethernet, establishing the physical limits that bound achievable sharding speedups. The InfiniBand and Ethernet latencies are end-to-end values across several switch hops, so they exceed the single-hop startup latencies modeled in @sec-network-fabrics-performance-model. {#tbl-inference-interconnect-specs}
 
 For the small decode batches in the reference replica, link latency matters most when placing a tensor-parallel group. Each layer requires two collectives, and each communication step within a collective incurs the link latency in @tbl-inference-interconnect-specs. The payload contains only the new tokens in the step, so transferring it over NVLink takes far less time than startup, synchronization, and launch, as the decode budget in @sec-inference-scale-replica-decode-budget illustrates. A slower inter-node link adds delay at every step, which is why these groups normally stay within one NVLink domain. A long prompt or a larger batch sends more data. For those steps, the team compares startup and transfer times for the actual collective schedule before choosing a placement.
 
@@ -7728,10 +7736,6 @@ For session-cached LLM serving, affinity increases the chance of reaching reusab
 
 **Systems lesson**: Stateful inference infrastructure needs isolation guarantees around caches, connection pools, and routing keys. A cache is part of the serving correctness boundary, not merely an optimization.
 
-:::
-
-::: {.column-margin .margin-pointer}
-↪ Shared prefix caches as a cross-tenant leakage channel, and the tenant-scoped caches that prevent cross-tenant cache hits, are developed in @sec-security-privacy-shared-accelerators.
 :::
 
 ### Request routing for sharded models {#sec-inference-scale-request-routing-sharded-models-6432}
@@ -8803,10 +8807,6 @@ class SpotNotice:
 Revoking a spot GPU replica mid-generation destroys every in-flight sequence's KV cache unless the worker can drain or migrate its active requests inside the provider's interruption notice, which is `{python} SpotNotice.notice_word_str` minutes on some clouds and far shorter on others. Discounted interruptible capacity\index{Spot instances!inference}\index{Spot instance economics} enters serving through the same purchasing tiers that fleet capacity planning uses (@tbl-cloud-capacity-reservation-tiers): reserved capacity for the steady baseline, on-demand capacity for bursts, and spot capacity for work that tolerates revocation.
 
 The effective cost of preemptible capacity follows from its productive fraction (@eq-fleet-orchestration-spot-cost). Serving adds a loss that training checkpoints do not cover, because the productive fraction must also pay for draining, rerouting, and rebuilding in-flight KV state without violating the affected requests' SLO. @Lst-spot-termination orders the shutdown path so the replica stops admitting new work and deregisters from the load balancer first, drains in-flight requests inside a bounded timeout, persists recoverable KV state, and then terminates before forced reclamation.
-
-::: {.column-margin .margin-pointer}
-↩ Capacity purchasing tiers and the effective cost of interruptible capacity are established in @sec-fleet-orchestration-cost-optimization.
-:::
 
 ::: {#lst-spot-termination lst-cap="**Spot Termination Handling**: Graceful shutdown sequence that stops admission, deregisters from the load balancer, drains in-flight requests, and persists recoverable state."}
 
@@ -10175,9 +10175,13 @@ The deployment's FP16 weights occupy `{python} ReplicaDecodeBudget.weight_total_
 
 Starting from that baseline budget, the first experiment targets weight-read traffic with INT4 weight-only quantization, the bandwidth-bound decode row of @tbl-serving-quantization-decision-model. Assume that quality validation succeeds and that exposed GEMM time falls by `{python} ReplicaDecodeBudget.gemm_cut_pct_str`, with every other interval unchanged. The step takes `{python} ReplicaDecodeBudget.round1_total_ms_str`, still above the `{python} ReplicaDecodeBudget.tpot_target_ms_str` target, because a large cut to one interval removes only that interval's share of the step. INT8 KV-cache compression is a separate candidate whose benefit is capacity, as napkin math \ref{nbk-inference-precision-dividend} computes. It needs its own quality check and a new profile, so this column grants it no latency benefit.
 
-The second experiment targets\index{Operator fusion!case study} exposed attention, element-wise work, and launch gaps, using the single-replica levers of @sec-performance-engineering-kernel-levers. Assume a validated fused decode-attention kernel, the single-pass kernel over the KV cache of @sec-inference-scale-phase-asymmetry, reduces attention by `{python} ReplicaDecodeBudget.attention_cut_pct_str`, fusion reduces element-wise work to `{python} ReplicaDecodeBudget.fused_elementwise_ms_str`, and graph replay reduces launch and runtime overhead to `{python} ReplicaDecodeBudget.replay_overhead_ms_str`. These are scenario assumptions, and each intervention would be tested separately before the combination is retained. The step becomes `{python} ReplicaDecodeBudget.round2_total_ms_str`, inside the target with almost no slack. It is still about `{python} ReplicaDecodeBudget.final_over_floor_mult_str` above the baseline FP16 weight-streaming floor (and roughly `{python} ReplicaDecodeBudget.final_over_int4_floor_mult_str` above the `{python} ReplicaDecodeBudget.int4_floor_ms_str` INT4 weight-streaming floor).
+The second experiment targets\index{Operator fusion!case study} exposed attention, element-wise work, and launch gaps. Assume a validated fused decode-attention kernel, the single-pass kernel over the KV cache of @sec-inference-scale-phase-asymmetry, reduces attention by `{python} ReplicaDecodeBudget.attention_cut_pct_str`, fusion reduces element-wise work to `{python} ReplicaDecodeBudget.fused_elementwise_ms_str`, and graph replay reduces launch and runtime overhead to `{python} ReplicaDecodeBudget.replay_overhead_ms_str`. These are scenario assumptions, and each intervention would be tested separately before the combination is retained. The step becomes `{python} ReplicaDecodeBudget.round2_total_ms_str`, inside the target with almost no slack. It is still about `{python} ReplicaDecodeBudget.final_over_floor_mult_str` above the baseline FP16 weight-streaming floor (and roughly `{python} ReplicaDecodeBudget.final_over_int4_floor_mult_str` above the `{python} ReplicaDecodeBudget.int4_floor_ms_str` INT4 weight-streaming floor).
 
-Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective. One launch and the link transfer, without the startup of each ring step, would take roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str`, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may include startup costs for successive ring steps and time spent waiting for other ranks. A trace can show how much of that delay remains exposed when the next operator needs the result, as @sec-performance-engineering-overlap explains.
+::: {.column-margin .margin-pointer}
+↩ How operator fusion cuts intermediate memory traffic and how graph replay reduces host dispatch overhead are established in @sec-performance-engineering-kernel-levers.
+:::
+
+Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective. One launch and the link transfer, without the startup of each ring step, would take roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str`, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may include startup costs for successive ring steps and time spent waiting for other ranks. A trace can show how much of that delay remains exposed when the next operator needs the result.
 
 The third experiment changes how much output each step yields. Assume a draft model\index{Speculative decoding!decode budget case} proposes $\SpeculativeDraftLength=$ `{python} SpeculativeSpeedup.K_str` tokens in `{python} ReplicaDecodeBudget.draft_ms_str`, verification costs one `{python} ReplicaDecodeBudget.round2_total_ms_str` step from the second experiment, and each candidate is accepted independently with probability $\DraftTokenAcceptanceProbability=$ `{python} SpeculativeSpeedup.alpha_case_str`. @Eq-speculative-expected-tokens gives `{python} ReplicaDecodeBudget.emitted_str` tokens per round, so a `{python} ReplicaDecodeBudget.round_ms_str` round yields `{python} ReplicaDecodeBudget.speculative_ms_str` per emitted token, an amortized `{python} ReplicaDecodeBudget.speedup_str`-fold improvement in TPOT.
 

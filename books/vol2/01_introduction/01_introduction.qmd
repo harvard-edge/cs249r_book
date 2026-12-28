@@ -1070,7 +1070,11 @@ class Llama3PretrainingRecord:
     hours_per_interruption_str = fmt_time(round(hours_per_interruption), 'hour', precision=0, style='word')
 ```
 
-Meta's Llama 3 `{python} Llama3PretrainingRecord.llama3_params_b_str` pretraining on `{python} Llama3PretrainingRecord.llama3_gpus_str` recorded `{python} Llama3PretrainingRecord.unexpected_interruptions_str` unexpected interruptions over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot, about one every `{python} Llama3PretrainingRecord.hours_per_interruption_str` on average, from software, network, and host faults as well as GPU faults [@dubey2024llama]. An interruption just before a scheduled save can cost the job nearly a full interval of work. With interruptions this frequent, even a short wait for an operator to restart the job adds up over the run. Automating recovery removes that wait (@sec-fault-tolerance-reliability-recovery-automation-pipeline describes how this run automated recovery).
+Meta's Llama 3 `{python} Llama3PretrainingRecord.llama3_params_b_str` pretraining on `{python} Llama3PretrainingRecord.llama3_gpus_str` recorded `{python} Llama3PretrainingRecord.unexpected_interruptions_str` unexpected interruptions over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot, about one every `{python} Llama3PretrainingRecord.hours_per_interruption_str` on average, from software, network, and host faults as well as GPU faults [@dubey2024llama]. An interruption just before a scheduled save can cost the job nearly a full interval of work. With interruptions this frequent, even a short wait for an operator to restart the job adds up over the run. Automating recovery removes that wait.
+
+::: {.column-margin .margin-pointer}
+↪ How Meta automated diagnosis and recovery during Llama 3 pretraining is developed in @sec-fault-tolerance-reliability-recovery-automation-pipeline.
+:::
 
 ```{python}
 #| echo: false
@@ -2914,7 +2918,11 @@ plt.close()
 
 When more training data yields little gain, a team can also reconsider when to spend its compute. It can invest in the foundation run, adapt the model afterward, or spend more on each request in deployment (@fig-scaling-regimes). Pretraining scaling (orange curve) increases the resource investment in the foundation run. Posttraining scaling (blue curve) adapts an existing model through fine-tuning or preference optimization (training on human rankings of its outputs). Test-time scaling (green curve, "long thinking") spends additional computation on a particular request through intermediate generation (writing out reasoning steps before the answer), search, or sampling, trading serving latency and throughput for a possible quality gain.
 
-Each of those three phases stresses a different part of the fleet. Pretraining is one long, failure-sensitive foundation run whose scaling-law gains must be realized in wall-clock time. Posttraining replaces that single large job with many smaller, coordination-heavy runs. Test-time scaling moves computation into the serving path, where it competes with latency targets (@sec-inference-logic-wall). Because the schematic curves do not establish a universal efficiency ranking among these choices, a resource plan must compare measured task improvements and costs before choosing where to spend the next increment of compute.
+::: {.column-margin .margin-pointer}
+↪ How to calculate the delay that serial reasoning adds before the first answer token is developed in @sec-inference-logic-wall.
+:::
+
+Each of those three phases stresses a different part of the fleet. Pretraining is one long, failure-sensitive foundation run whose scaling-law gains must be realized in wall-clock time. Posttraining replaces that single large job with many smaller, coordination-heavy runs. Test-time scaling moves computation into the serving path, where it competes with latency targets. Because the schematic curves do not establish a universal efficiency ranking among these choices, a resource plan must compare measured task improvements and costs before choosing where to spend the next increment of compute.
 
 ::: {.column-margin .margin-pointer}
 ↪ The multi-model coordination that posttraining alignment runs require is developed in @sec-distributed-training-rlhf-coordination.
@@ -3137,7 +3145,7 @@ These questions check whether scaling laws are being used as resource-allocation
 
 ### Combining efficiency with scaling {#sec-vol2-intro-integrating-efficiency-scaling-a513}
 
-The same evidence that guides the next purchase also shows where the team can make better use of its existing budget. When compute is the scarce resource, algorithmic efficiency uses techniques such as sparsity (computing with only a fraction of the weights) and distillation (training a small model to imitate a large one) to extract more capability per FLOP. When high-quality tokens run short, data efficiency uses curriculum learning (ordering examples by difficulty) and active selection (choosing the most informative examples) to extract more information per training example. When the cluster itself stalls on transfers or barriers, systems efficiency uses communication hiding and pipeline overlap, which run transfers behind useful computation, to extract more utilization per accelerator. @Sec-communication-overlap explains when independent computation can hide a transfer. @Sec-distributed-training-systems explains the costs of reduced precision and sparse mixture-of-experts execution (running each token through only a few of a model's subnetworks). Data efficiency under device budgets returns in @sec-edge-intelligence-data-efficiency-c701.
+The same evidence that guides the next purchase also shows where the team can make better use of its existing budget. When compute is the scarce resource, algorithmic efficiency uses techniques such as sparsity (computing with only a fraction of the weights) and distillation (training a small model to imitate a large one) to extract more capability per FLOP. When high-quality tokens run short, data efficiency uses curriculum learning (ordering examples by difficulty) and active selection (choosing the most informative examples) to extract more information per training example. When the cluster itself stalls on transfers or barriers, systems efficiency uses communication hiding and pipeline overlap, which run transfers behind useful computation, to extract more utilization per accelerator. @Sec-communication-overlap explains when independent computation can hide a transfer.
 
 Within the tested range, equal reductions in loss require progressively more work. A fixed budget goes furthest when model size and training data are balanced. The loss curves and execution traces show whether the next investment belongs in compute, data, or the execution system. Even a fleet that can finish the planned work on time must recover from failures and meet the conditions for releasing the model.
 
@@ -3780,10 +3788,14 @@ Fleet efficiency has several measures, and each answers a different question:
 - Hardware FLOPs utilization is percent of peak that counts every executed operation, including activations discarded to save memory and recomputed during the backward pass. Megatron-LM's `{python} ComputeAllocationAnchors.megatron_peak_pct_str` is a measure of this kind, so it runs higher than the MFU of comparable runs, which the PaLM report puts at `{python} EfficiencyMeasureAnchors.mtnlg_mfu_pct_str` for Megatron-Turing NLG and `{python} EfficiencyMeasureAnchors.palm_mfu_pct_str` for PaLM [@chowdhery2022palm].
 - The compute-time fraction asks how much of one step belongs to the modeled local-execution term.
 - Scaling efficiency asks how close $\DeviceCount$ devices come to an $\DeviceCount$-fold speedup over one.
-- Goodput widens the window from one step to the whole run by discounting work lost to failures and repeated after restarts. Meta's report of more than `{python} Llama3PretrainingRecord.effective_time_pct_str` effective training time for Llama 3 approximates this measure if the job held its full allocation and the report excluded input waits from useful training (@sec-performance-engineering-goodput-family distinguishes run-level goodput from other measures that share the name).
+- Goodput widens the window from one step to the whole run by discounting work lost to failures and repeated after restarts. Meta's report of more than `{python} Llama3PretrainingRecord.effective_time_pct_str` effective training time for Llama 3 approximates this measure if the job held its full allocation and the report excluded input waits from useful training.
 - Google's ML productivity goodput\index{Goodput!ML productivity metric} shares the name but answers a fleet-wide question, the fraction of capacity that becomes useful work, as the product of scheduling, runtime, and program goodput [@wongpanich2025fleet]. @Sec-performance-engineering-measurement-scale defines the three factors and the boundary at which each one counts a loss.
 
 A job can keep every step it completes and still run those steps slowly. Run-level goodput credits the time spent on the retained steps. ML productivity goodput also accounts for how fast they ran relative to the hardware ideal and how much of the fleet's capacity went unallocated. A claim about fleet efficiency must name the measure and measurement interval it uses.
+
+::: {.column-margin .margin-pointer}
+↪ How run-level goodput differs from fleet, serving, and statistical measures of goodput is developed in @sec-performance-engineering-goodput-family.
+:::
 
 The Fleet Law, the compute-time fraction, and scaling efficiency together describe the time side of fleet efficiency\index{Efficiency!distributed}. They separate modeled local execution from exposed communication and synchronization costs and compare the resulting step time with the single-device baseline. Fleet efficiency also has an energy\index{Energy!fleet consumption metric} side\index{Efficiency!energy dimension}, because every exposed transfer and every idle accelerator still draws power.
 
@@ -4477,7 +4489,7 @@ An accelerator upgrade that changes only arithmetic throughput shrinks the $\Iro
 
 **Pitfall**: *Assuming that reliable components make a reliable job.*
 
-An unreplicated synchronous job needs every required component at the same instant. With independent failures, @eq-reliability-gap in @sec-vol2-introduction-reliability-gap gives only `{python} ReliabilityGap.availability_1k_pct_str` all-up availability for `{python} ReliabilityGap.n_small_str` required nodes at `{python} ReliabilityGap.node_availability_pct_str` per node. @Sec-fault-tolerance-reliability-reliability-mathematics-inevitable-failure-93ef develops the separate calculation of how often interruptions occur. Frequent interruptions make manual restarts costly, and infrequent checkpoints leave more work to repeat.
+An unreplicated synchronous job needs every required component at the same instant. With independent failures, @eq-reliability-gap in @sec-vol2-introduction-reliability-gap gives only `{python} ReliabilityGap.availability_1k_pct_str` all-up availability for `{python} ReliabilityGap.n_small_str` required nodes at `{python} ReliabilityGap.node_availability_pct_str` per node. Frequent interruptions make manual restarts costly, and infrequent checkpoints leave more work to repeat.
 
 :::
 
@@ -4532,7 +4544,7 @@ class EdgeLatencyDistance:
     throttled_latency_str = fmt_time(throttled_latency_ms, 'millisecond', precision=0, commas=False)
 ```
 
-The fallacy treats edge systems as resource-constrained cloud systems\index{Edge deployment!scaled-down cloud fallacy}. A model on a phone or in a vehicle, however, has to answer within the time the local task allows. An autonomous vehicle traveling at `{python} EdgeLatencyDistance.speed_kmh_str` covers `{python} EdgeLatencyDistance.distance_m_str` during `{python} EdgeLatencyDistance.delay_ms_str` of processing delay, and that distance adds to its reaction distance. Power differs as well. A phone-class device of the kind Archetype C models sustains only a few watts, while cloud deployments can draw kilowatts. A cloud-optimized model with `{python} EdgeLatencyDistance.cloud_accuracy_pct_str` accuracy and `{python} EdgeLatencyDistance.cloud_latency_str` latency could miss a response deadline on the phone if thermal throttling raised latency to `{python} EdgeLatencyDistance.throttled_latency_str`. On that phone, the resources left after answering requests also limit what it can learn locally.
+A model on a phone or in a vehicle\index{Edge deployment!scaled-down cloud fallacy} has to answer within the time the local task allows. An autonomous vehicle traveling at `{python} EdgeLatencyDistance.speed_kmh_str` covers `{python} EdgeLatencyDistance.distance_m_str` during `{python} EdgeLatencyDistance.delay_ms_str` of processing delay, and that distance adds to its reaction distance. Power differs as well. A phone-class device of the kind Archetype C models sustains only a few watts, while cloud deployments can draw kilowatts. A cloud-optimized model with `{python} EdgeLatencyDistance.cloud_accuracy_pct_str` accuracy and `{python} EdgeLatencyDistance.cloud_latency_str` latency could miss a response deadline on the phone if thermal throttling raised latency to `{python} EdgeLatencyDistance.throttled_latency_str`. On that phone, the resources left after answering requests also limit what it can learn locally.
 
 :::
 
