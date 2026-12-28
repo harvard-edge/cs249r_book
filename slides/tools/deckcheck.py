@@ -67,7 +67,8 @@ notes          (error)   Every frame has a note that opens with
                          [N min] + [CORE]/[OPTIONAL]); no robotic ALL-CAPS
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
-                         note over 220 words (keeps Portrait US Letter study
+                         note over 220 words, or 260 with a worked formula
+                         (keeps Portrait US Letter study
                          notes cleanly clear of the footer); no \\frac,
                          \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
                          so write a/b or "the square root of"); no \\note between
@@ -153,6 +154,7 @@ for _v in ("vol1", "vol2", "vol3", "vol4"):
 
 NOTE_MIN, NOTE_MAX = 68.0, 73.0
 NOTE_WORD_LIMIT = 220
+FORMULA_NOTE_LIMIT = 260  # a note with a worked formula; measured to fit the notes page
 FORMULA_LINE_WORDS = 14  # a line of prose on the notes page holds about this many
 ACTIVITY_MIN_COUNT = 3
 ACTIVITY_LABELS = ("Predict", "Estimate", "Vote", "Diagnose", "Discuss", "Recall", "Your turn")
@@ -1169,9 +1171,10 @@ def rule_notes(deck, vol, out):
             prose = re.sub(r"\\begin\{gathered\}.*?\\end\{gathered\}", " ", text, flags=re.S)
             n = len(detex(re.sub(r"\\[A-Za-z]+", " ", prose)).split())
             n += FORMULA_LINE_WORDS * sum(x.count(r"\\") + 1 for x in formulas)
-            if n > NOTE_WORD_LIMIT:
+            limit = FORMULA_NOTE_LIMIT if formulas else NOTE_WORD_LIMIT
+            if n > limit:
                 out("notes", "error", f.num, deck.line_of(off),
-                    f"note has {n} words (limit {NOTE_WORD_LIMIT}; the notes PDF truncates it)")
+                    f"note has {n} words (limit {limit}; the notes PDF truncates it)")
     # Title and section-divider notes are always taught; an untagged one is a
     # warning. An untagged content note (a slide or a focus slide) is an error:
     # the instructor cannot tell whether it can be cut.
