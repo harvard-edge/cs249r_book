@@ -36,6 +36,13 @@ window.MLSysFigureLessons["original-v1-attention-qkv"]=async(root,context)=>{
  const weights=[0.06,0.11,0.34,0.25,0.16,0.08];
  // Key wires follow token order from the right edge of the printed matrix.
  const keyXs=[...xs].reverse();
+ // The third key wire ends at the fourth column from the left.
+ const keyWires=[...svg.querySelectorAll('path')].filter(path=>
+  path.getAttribute('stroke')==='rgb(98.999023%, 0%, 0%)' && path.getAttribute('d').includes(' C '));
+ if(keyWires.length!==tokens.length)throw Error('Review the key wire mapping.');
+ const emKey=keyWires[3];
+ const keyWidth=emKey.getAttribute('stroke-width');
+ const emValue=add('rect',{x:39,y:168,width:18,height:10,rx:2,fill:'none',stroke:'#008f45','stroke-width':1.6});
  const weightRow=add('g',{'aria-label':'Row four weights in percent',visibility:'hidden'});
  weights.forEach((weight,j)=>{
   const x=keyXs[j];
@@ -63,6 +70,8 @@ window.MLSysFigureLessons["original-v1-attention-qkv"]=async(root,context)=>{
   rowHi.setAttribute('visibility',(idx===1||idx===3||idx===4)?'visible':'hidden');
   outRowHi.setAttribute('visibility',idx===4?'visible':'hidden');
   weightRow.setAttribute('visibility',idx===3||idx===4?'visible':'hidden');
+  emKey.setAttribute('stroke-width',idx===3?'3':keyWidth);
+  emValue.setAttribute('visibility',idx===4?'visible':'hidden');
   probe.setAttribute('visibility','hidden');
   if((from===0&&to===1)||idx===1){
    probe.setAttribute('visibility','visible');

@@ -762,7 +762,7 @@ In this weak-scaling example, efficiency remains high because the serial fractio
 
 ### The training-time equation {#sec-appdx-machine-foundations-training-time-equation-7c3e}
 
-Weak scaling explains why large training runs grow the dataset rather than shrink the wall-clock time, but budgeting a run still requires translating billions of parameters and tokens into days on a specific cluster. The **training-time equation**\index{Training!time estimation} combines model size, token count, accelerator count, peak rate, and sustained hardware utilization into that wall-clock estimate. It is the training-time law (@sec-model-training-iron-law-training-performance-a53f) with the operation count written out for a dense transformer and the peak rate multiplied by the number of accelerators.
+Weak scaling explains why large training runs grow the dataset rather than shrink the wall-clock time, but budgeting a run still requires translating billions of parameters and tokens into days on a specific cluster. The **training-time equation**\index{Training!time estimation} combines model size, token count, accelerator count, peak rate, and model FLOPs utilization (MFU) into that wall-clock estimate. It is the training-time law (@sec-model-training-iron-law-training-performance-a53f) with the operation count written out for a dense transformer and the peak rate multiplied by the number of accelerators.
 
 ```{python}
 #| echo: false
@@ -772,7 +772,7 @@ Weak scaling explains why large training runs grow the dataset rather than shrin
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-appdx-machine-foundations-training-time-equation-7c3e (the
 # │          worked example and systems insight after this cell).
-# │ Goal:    Estimate training time from model scale and utilization for the
+# │ Goal:    Estimate training time from model scale and MFU for the
 # │          training-time equation example.
 # │ Show:    The parameter and token counts, the single H100's peak rate and
 # │          sustained MFU, the total-FLOPs, throughput, and time equations,
@@ -834,7 +834,7 @@ class TrainingTimeRef:
     backward_math = fmt_math(rf"{fmt_int(backward_factor)}\Parameters\text{{ FLOP/token}}")
     gradient_math = fmt_math(rf"{fmt_int(forward_factor)}\Parameters")
     training_time_equation_math = fmt_display_math(
-        rf" \TrainingTime \approx \frac{{{NumbersToKnow.training_factor_str} \cdot \Parameters \cdot \DatasetSize}}{{\AcceleratorCount \cdot \PeakRate \cdot \EfficiencyHw}} "
+        rf" \TrainingTime \approx \frac{{{NumbersToKnow.training_factor_str} \cdot \Parameters \cdot \DatasetSize}}{{\AcceleratorCount \cdot \PeakRate \cdot \ModelFlopsUtilization}} "
     )
     training_math = fmt_math(rf"{fmt_int(training_factor)}\Parameters \DatasetSize\text{{ FLOPs}}")
     algorithm_math = fmt_math(rf"{fmt_int(training_factor)}\Parameters\text{{ FLOPs/token}}")
@@ -858,7 +858,7 @@ class TrainingTimeRef:
 
 ::: {#nbk-appendix-machine-training-time-equation .callout-notebook title="The training time equation"}
 
-**Problem**: How long does dense-transformer training take for a stated model size, token count, accelerator count, peak rate, and utilization?
+**Problem**: How long does dense-transformer training take for a stated model size, token count, accelerator count, peak rate, and MFU?
 
 **Math**:
 `{python} TrainingTimeRef.training_time_equation_math`
@@ -870,14 +870,14 @@ class TrainingTimeRef:
 *   **$\DatasetSize$**: Number of training tokens.
 *   **$\AcceleratorCount$**: Number of accelerators.
 *   **$\PeakRate$**: Peak FLOP/s of one accelerator.
-*   **$\EfficiencyHw$**: End-to-end model FLOPs utilization, typically `{python} TrainingTimeRef.mfu_low_str` percent–`{python} TrainingTimeRef.mfu_high_str` percent in this training estimate. Here it absorbs memory stalls and overhead because the equation has no separate memory or latency term.
+*   **$\ModelFlopsUtilization$**: Model FLOPs utilization over the whole run, typically `{python} TrainingTimeRef.mfu_low_str` percent–`{python} TrainingTimeRef.mfu_high_str` percent in this training estimate. The elapsed time includes memory stalls, synchronization, and other overhead across all accelerators.
 
-**Example**: Training a `{python} TrainingTimeRef.p_params_str` parameter model on `{python} TrainingTimeRef.d_tokens_str` tokens using `{python} TrainingTimeRef.n_gpus_str` H100 (`{python} TrainingTimeRef.h100_fp16_tflop_per_s_str`) at `{python} TrainingTimeRef.u_mfu_pct_str` utilization.
+**Example**: Training a `{python} TrainingTimeRef.p_params_str` parameter model on `{python} TrainingTimeRef.d_tokens_str` tokens using `{python} TrainingTimeRef.n_gpus_str` H100 (`{python} TrainingTimeRef.h100_fp16_tflop_per_s_str`) at `{python} TrainingTimeRef.u_mfu_pct_str` MFU.
 `{python} TrainingTimeRef.total_flops_math`.
 `{python} TrainingTimeRef.throughput_math`.
 `{python} TrainingTimeRef.time_math`.
 
-**Systems insight**: Under these assumptions, training takes about `{python} TrainingTimeRef.T_days_str`. In D·A·M terms, this equation is the macroscopic product of Data ($\DatasetSize$ tokens), Algorithm (`{python} TrainingTimeRef.algorithm_math`), and Machine ($(\AcceleratorCount \cdot \PeakRate \cdot \EfficiencyHw)^{-1}\text{ s/FLOP}$). Doubling the token count doubles the time, while doubling the accelerator count or the utilization halves it.
+**Systems insight**: Under these assumptions, training takes about `{python} TrainingTimeRef.T_days_str`. In D·A·M terms, this equation is the macroscopic product of Data ($\DatasetSize$ tokens), Algorithm (`{python} TrainingTimeRef.algorithm_math`), and Machine ($(\AcceleratorCount \cdot \PeakRate \cdot \ModelFlopsUtilization)^{-1}\text{ s/FLOP}$). Doubling the token count doubles the time. Doubling the accelerator count halves the time if MFU holds steady. At a fixed accelerator count, doubling MFU also halves the time, provided the initial MFU is at most one-half.
 
 :::
 

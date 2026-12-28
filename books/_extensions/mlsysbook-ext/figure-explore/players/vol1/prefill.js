@@ -5,7 +5,7 @@
   const make=(tag,attrs={},text)=>{const el=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));if(text!==undefined)el.textContent=text;return el;};
   const lesson=[
     ['Start with the prompt','The 4 blue prompt tokens (“The,” “cat,” “sat,” “on”) are known at the start. The KV cache has 0 entries, and the 3 future decoded words have not appeared yet.','ready',0],
-    ['Process the whole prompt','All 4 prompt tokens enter the wide prefill pass together. Each layer reuses its weights across all 4 prompt positions.','prefill',0],
+    ['Process the whole prompt','All 4 prompt tokens enter the wide prefill pass together. Each layer reuses its projection weights across all 4 prompt positions.','prefill',0],
     ['Save the prompt keys and values','Prefill writes 4 key/value entries (“The · cat · sat · on”) into the KV cache so later decode passes can attend to the prompt without recomputing it.','write-prompt',4],
     ['Predict the first token: “the”','The final prompt position (“on”) predicts the first output token, “the.” That prediction will become the input to decode pass 1; the KV cache still holds 4 entries.','first',4],
     ['Decode “the”: read earlier entries','Input token “the” enters decode pass 1 (1 token wide). Its query attends to the 4 stored prompt entries and to the keys and values just computed for “the.”','read',4,0],
@@ -19,8 +19,8 @@
     ['Decode “today”: read earlier entries','Input token “today” enters decode pass 3 and reads all 6 earlier KV cache entries. Every decode step reads a longer cached history for just 1 new token.','read',6,2],
     ['Append the consumed token: “today”','Decode pass 3 appends the keys and values of “today,” bringing the KV cache to 7 retained entries (4 prompt tokens plus 3 consumed decode tokens).','append',7,2],
     ['Predict the end token','Decode pass 3 emits “[end],” stopping generation. Because no further pass consumes “[end],” the KV cache stops at 7 entries.','emit',7,2],
-    ['Compare the two phases','Prefill amortized weight reads across 4 prompt tokens at once; decode repeated full weight reads across 3 sequential passes while reading a KV cache that grew from 4 to 7 entries.','complete',7,2],
-    ['Release the request cache','Once “[end]” stops generation, the runtime releases all 7 KV entries held for this request. The request took 1 prefill pass and 3 decode passes, and each decode pass re-read every weight to process 1 token.','release',0,2]
+    ['Compare the two phases','Prefill reuses projection weights across 4 prompt tokens. Each decode step reads the streamed weights and the earlier keys and values. The cache grows from 4 to 7 entries.','complete',7,2],
+    ['Release the request cache','Once “[end]” stops generation, the runtime releases all 7 KV entries held for this request. Prefill can be compute-bound for a long prompt. At batch one, decode often waits for memory as it reads the streamed weights and the growing cache.','release',0,2]
   ];
   window.MLSysFigureLessons=window.MLSysFigureLessons||{};
   window.MLSysFigureLessons['original-prefill']=async(root,{outer,verifiedArtwork})=>{
@@ -107,7 +107,7 @@
       if(kind==='handoff')return[trajectory({x:center(gb[k*2-1]).x,y:gb[k*2-1].y},{x:center(gb[k*2]).x,y:gb[k*2].y},8)];
       return[];
     }
-    const controller=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Process 4 prompt tokens in one prefill pass, then decode 3 tokens one by one as the KV cache grows to 7 entries.',viewControls:viewControl,title:'How does a prompt become a growing KV cache?',scope:'One request. Words stand for tokens; cache cells stand for their keys and values. Attention includes the current input’s newly computed keys and values; arrows emphasize earlier entries. Append marks retention for later passes. Motion is illustrative.',steps:lesson.map(([label,description])=>({label,description})),render,transition:async({to,onFrame,signal})=>{
+    const controller=window.MLSysOriginalPlayer.create({root,outer,layout:'compact',intro:'Process 4 prompt tokens in one prefill pass, then decode 3 tokens one by one as the KV cache grows to 7 entries.',viewControls:viewControl,title:'How does a prompt become a growing KV cache?',scope:'One request at batch one in a dense transformer with full attention. Words stand for tokens. Each cache cell represents one token’s keys and values. Attention includes the current input’s newly computed keys and values; arrows emphasize earlier entries. Append marks retention for later passes. Motion is illustrative.',steps:lesson.map(([label,description])=>({label,description})),render,transition:async({to,onFrame,signal})=>{
       const tracks=pathsFor(to);
       if(lesson[to][2]==='release'){
         onFrame(t=>cacheLabels.forEach(el=>el.style.opacity=String(1-t)));

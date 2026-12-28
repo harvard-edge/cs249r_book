@@ -24,7 +24,7 @@
     svg.setAttribute('role', 'img');
     svg.setAttribute(
       'aria-label',
-      'Selective-label retraining feedback diagram contrasting routine approved-only outcomes against declared marginal-applicant sampling across 6 quarters.'
+      'The audit samples from all denials in each group. The retraining comparison uses a separate sample of denials near the cutoff.'
     );
 
     const overlay = document.createElementNS(NS, 'g');
@@ -79,109 +79,109 @@
     const gapAt = (alpha, k) => LAUNCH_GAP * Math.pow(alpha, k);
 
     const STEP_META = [
-      { k: 0, defMode: 'routine', pill: 'k = 0 · 3.00 pp PASS', sem: 'pass' },
+      { k: 0, defMode: 'routine', pill: 'k = 0 · 3.00 pp', sem: 'pass' },
       { k: 0, defMode: 'routine', pill: 'Denied: no outcome', sem: 'censor' },
       { k: 1, defMode: 'routine', pill: 'k = 1 · 3.30 pp (α = 1.10)', sem: 'warn' },
       { k: 4, defMode: 'routine', pill: 'k = 4 · 4.39 pp (< 5.00)', sem: 'warn' },
-      { k: 6, defMode: 'routine', pill: 'k = 6 · 5.31 pp BREACH', sem: 'breach' },
-      { k: 6, defMode: 'sampled', pill: 'k = 6 · 1.59 pp DAMPING', sem: 'sampled' }
+      { k: 6, defMode: 'routine', pill: 'k = 6 · 5.31 pp projected', sem: 'breach' },
+      { k: 6, defMode: 'sampled', pill: 'k = 6 · 1.59 pp projected', sem: 'sampled' }
     ];
 
     const STEPS_BY_POLICY = {
       step: [
         {
-          label: 'Launch inside 5.00 pp gate (k = 0, 3.00 pp)',
+          label: 'Launch below the 5.00 pp limit (k = 0, 3.00 pp)',
           description:
-            'At launch (quarter k = 0), the credit policy passes its 5.00 pp release threshold with a 3.00 pp true-positive-rate (TPR) gap across qualified applicants in two groups while recording repayment labels on approved loans.'
+            'The launch gap in true positive rates (TPR) between the two groups is 3.00 percentage points (pp). The limit is 5.00 pp. Routine records cover only approved loans.'
         },
         {
-          label: 'Censor denied outcomes on rejection branch',
+          label: 'Trace the missing repayment labels',
           description:
-            'Denied applicants receive no loan, so repayment is unobserved rather than a negative label; qualified applicants denied more frequently in one group leave zero corrective repayment records in the routine training stream.'
+            'A routine denial leaves repayment unobserved. The independent audit samples from all denials in each group, issues loans, and follows repayment.'
         },
         {
           label: 'Fit α = 1.10 at first audit (k = 1, 3.30 pp)',
           description:
-            'Retraining solely on approved loans hands censored evidence to the next model; an independent audit sample of otherwise-denied applicants (weighted by selection probability) measures a 3.30 pp TPR gap, fitting α = 3.30 ÷ 3.00 = 1.10.'
+            'After one retraining on approved loans alone, the audit estimates a 3.30 pp gap. It combines routine records with sampled outcomes, weighting each repayment by the inverse of its selection probability. The fitted factor is 3.30 ÷ 3.00 = 1.10.'
         },
         {
-          label: 'Compound below 5.00 pp through year 1 (k = 4)',
+          label: 'Project the gap through year 1 (k = 4)',
           description:
-            'Under Δ(k) = 3.00 × 1.10^k, four quarterly retrainings raise disparity through 3.63 pp (k = 2) and 3.99 pp (k = 3) to 4.39 pp at k = 4, staying below 5.00 pp and masking unstable loop amplification behind passing point checks.'
+            'If the factor stays at 1.10, the projected gap rises to 3.63 pp in quarter 2, 3.99 pp in quarter 3, and 4.39 pp in quarter 4.'
         },
         {
-          label: 'Breach 5.00 pp gate at quarter 6 (5.31 pp)',
+          label: 'Project a breach in quarter 6 (5.31 pp)',
           description:
-            'After k = 5 reaches 4.83 pp, the sixth quarterly retraining crosses the 5.00 pp release threshold at 5.31 pp without a single code change because α = 1.10 > 1 makes the closed retraining loop unstable.'
+            'At α = 1.10, the projected gap rises from 4.83 pp in quarter 5 to 5.31 pp in quarter 6. The projection crosses the 5.00 pp limit even with no change to the code.'
         },
         {
-          label: 'Compare α = 0.90 marginal sampling (1.59 pp)',
+          label: 'Compare retraining with marginal loans (1.59 pp)',
           description:
-            'Issuing loans to a pre-declared random sample of eligible marginal applicants observes repayment after follow-up; if refitted α = 0.90 holds from launch, projected quarter-6 disparity damps to 1.59 pp (sampling supplies evidence, so refit α at each audit).'
+            'For retraining, the team issues loans to a small random sample of applicants denied near the cutoff. If the refitted factor falls to 0.90 and holds, the projected gap at quarter 6 is 1.59 pp. The audit still samples from all denials in each group.'
         }
       ],
       routine: [
         {
-          label: 'Launch approved-only stream (k = 0, 3.00 pp)',
+          label: 'Start with approved loans only (k = 0, 3.00 pp)',
           description:
-            'At launch (k = 0), the model passes the 5.00 pp fairness gate with a 3.00 pp TPR gap across qualified applicants while routine retraining ingests outcomes from approved loans alone.'
+            'At launch, the 3.00 pp TPR gap is below the 5.00 pp limit. Routine retraining uses only approved loans.'
         },
         {
-          label: 'Censor denied outcomes on rejection branch',
+          label: 'Trace the missing repayment labels',
           description:
-            'Every rejected applicant receives no loan, leaving repayment unobserved rather than negative and starving the routine training stream of corrective positive labels from denied qualified applicants.'
+            'Routine denials supply no repayment labels. The independent audit samples from all denials in each group, issues loans, and follows repayment.'
         },
         {
-          label: 'Amplify to 3.30 pp at quarter 1 (α = 1.10)',
+          label: 'Estimate 3.30 pp at quarter 1 (α = 1.10)',
           description:
-            'After one approved-only retraining (k = 1), independent audit sampling measures 3.30 pp TPR disparity across qualified applicants, fitting loop multiplier α = 3.30 ÷ 3.00 = 1.10 > 1.'
+            'The audit combines routine records with repayment outcomes from a random sample of all denials in each group. Accounting for selection probabilities gives an estimated gap of 3.30 pp and a fitted factor of 3.30 ÷ 3.00 = 1.10.'
         },
         {
-          label: 'Reach 4.39 pp by year 1 (k = 4, still < 5.00)',
+          label: 'Project 4.39 pp by year 1 (k = 4, still < 5.00)',
           description:
-            'Four approved-only retrainings compound the launch gap to 3.00 × 1.10^4 = 4.39 pp, still passing a static 5.00 pp point check while eroding 70% of the initial 2.00 pp safety headroom.'
+            'Holding the fitted factor fixed gives a projected gap of 3.00 × 1.10^4 = 4.39 pp after four quarters.'
         },
         {
-          label: 'Cross 5.00 pp threshold at quarter 6 (5.31 pp)',
+          label: 'Project a breach in quarter 6 (5.31 pp)',
           description:
-            'Quarter 5 reaches 4.83 pp and quarter 6 breaches the 5.00 pp gate at 5.31 pp under approved-only retraining without any feature or code change.'
+            'If α stays at 1.10, the projected gap rises from 4.83 pp in quarter 5 to 5.31 pp in quarter 6, above the 5.00 pp limit.'
         },
         {
-          label: 'Hold at 5.31 pp breach without intervention',
+          label: 'Check the projected breach against the audit',
           description:
-            'Without marginal-applicant sampling to supply follow-up repayment evidence on denied candidates, quarter 6 remains in breach at 5.31 pp (> 5.00 pp) under the α = 1.10 approved-only loop.'
+            'The projection calls for another audit. To establish a breach, the confidence interval for the latest gap must lie entirely above 5.00 pp.'
         }
       ],
       sampled: [
         {
-          label: 'Launch with marginal sampling declared (3.00 pp)',
+          label: 'Start with marginal sampling (3.00 pp)',
           description:
-            'At launch (k = 0), the model starts at the same 3.00 pp TPR gap inside the 5.00 pp gate, paired with a pre-declared governance policy to randomly sample eligible marginal applicants.'
+            'The launch gap is still 3.00 pp. The team plans to add repayment outcomes from a small sample of denials near the cutoff to the training data.'
         },
         {
-          label: 'Counteract denial censoring via sampled loans',
+          label: 'Sample marginal denials for retraining',
           description:
-            'While ordinary denials issue no loan, the declared intervention approves a bounded sample of eligible marginal applicants and records selection probabilities so repayment can be observed after follow-up.'
+            'The lender randomly selects applicants denied near the cutoff, issues loans, and follows repayment. The independent audit still draws from all denials in each group.'
         },
         {
-          label: 'Contract to 2.70 pp at quarter 1 (α = 0.90)',
+          label: 'Project 2.70 pp at quarter 1 (α = 0.90)',
           description:
-            'Feeding weighted repayment outcomes from sampled marginal loans into retraining lowers the refitted loop factor to α = 0.90 < 1, contracting projected disparity from 3.00 pp to 2.70 pp at k = 1.'
+            'Retraining now uses the additional repayment records. If the full audit gives a refitted factor of 0.90, the projected gap falls from 3.00 pp to 2.70 pp after one quarter.'
         },
         {
-          label: 'Damp disparity to 1.97 pp through year 1 (k = 4)',
+          label: 'Project 1.97 pp through year 1 (k = 4)',
           description:
-            'Across four quarterly cycles with α = 0.90, projected TPR disparity contracts through 2.43 pp (k = 2) and 2.19 pp (k = 3) to 1.97 pp at k = 4, widening headroom below the 5.00 pp gate.'
+            'If α stays at 0.90, the projected gap falls to 2.43 pp in quarter 2, 2.19 pp in quarter 3, and 1.97 pp in quarter 4.'
         },
         {
-          label: 'Reach 1.59 pp at quarter 6 (vs. 5.31 pp breach)',
+          label: 'Compare quarter 6 projections',
           description:
-            'By quarter 6, sustaining α = 0.90 from launch projects a 1.59 pp TPR gap—3.41 pp below the 5.00 pp release threshold that approved-only retraining breaches at 5.31 pp.'
+            'At quarter 6, the projected gap is 1.59 pp with α = 0.90 and 5.31 pp with α = 1.10. Only the second projection exceeds the 5.00 pp limit.'
         },
         {
-          label: 'Refit α at each audit; sampling is not a guarantee',
+          label: 'Refit α at each audit',
           description:
-            'Marginal sampling supplies uncensored repayment evidence rather than guaranteeing α < 1 automatically; teams must refit α with adequate audit sample size at every retraining cycle.'
+            'The marginal sample leaves other denials unobserved. The team refits α at each full audit. A confidence interval for the change must lie entirely above zero to establish growth.'
         }
       ]
     };
@@ -211,8 +211,8 @@
       sel.setAttribute('aria-label', 'Retraining policy');
       sel.append(
         new Option('Follow step sequence', 'step'),
-        new Option('Approved-only (α = 1.10 → breach)', 'routine'),
-        new Option('Marginal sampling (α = 0.90 → damp)', 'sampled')
+        new Option('Approved loans only (α = 1.10)', 'routine'),
+        new Option('Marginal loans added (if α = 0.90)', 'sampled')
       );
       sel.addEventListener('change', () => {
         policyOverride = sel.value;
@@ -274,7 +274,7 @@
           tok: [159.8, 28.2],
           focus: [-3, 18, 355, 174],
           sem: activeMode === 'sampled' ? 'sampled' : 'pass',
-          pill: `k = 0 · 3.00 pp PASS`
+          pill: `k = 0 · 3.00 pp`
         };
       }
       if (index === 1) {
@@ -288,7 +288,7 @@
           tok: activeMode === 'sampled' ? [210.7, 154.2] : [277.2, 84.8],
           focus: [-3, 20, 355, 172],
           sem: activeMode === 'sampled' ? 'sampled' : 'censor',
-          pill: activeMode === 'sampled' ? 'Sampled loans observed' : 'Denied: no outcome'
+          pill: activeMode === 'sampled' ? 'Sampled loans issued' : 'Denied: no outcome'
         };
       }
       if (activeMode === 'sampled') {
@@ -302,7 +302,7 @@
           tok: [347.9, 156.9],
           focus: [-3, 20, 356, 172],
           sem: 'sampled',
-          pill: `k = ${k} · ${gap.toFixed(2)} pp DAMPING`
+          pill: `k = ${k} · ${gap.toFixed(2)} pp projected`
         };
       }
       // Routine approved-only path for index 2..5:
@@ -320,7 +320,7 @@
         pill:
           policyOverride === 'step' && index < 5
             ? meta.pill
-            : `k = ${k} · ${gap.toFixed(2)} pp ${breached ? 'BREACH' : 'PASS'}`
+            : `k = ${k} · ${gap.toFixed(2)} pp projected`
       };
     }
 
@@ -393,8 +393,8 @@
 
       liveStrip.innerHTML = `
         <span>Quarter <strong>k = ${st.k}</strong></span>
-        <span>Policy <strong>${st.activeMode === 'sampled' ? 'Marginal sample (α = 0.90)' : 'Approved-only (α = 1.10)'}</strong></span>
-        <span class="${st.breached ? 'is-breach' : 'is-pass'}">TPR gap <strong>${st.gap.toFixed(2)} pp</strong> (${st.breached ? '> 5.00 BREACH' : '≤ 5.00 PASS'})</span>
+        <span>Policy <strong>${st.activeMode === 'sampled' ? 'Marginal loans added (if α = 0.90)' : 'Approved-only (α = 1.10)'}</strong></span>
+        <span class="${st.breached ? 'is-breach' : 'is-pass'}">${st.k > 1 || st.activeMode === 'sampled' && st.k > 0 ? 'Projected' : 'Estimated'} TPR gap <strong>${st.gap.toFixed(2)} pp</strong> (${st.breached ? '> 5.00' : '≤ 5.00'})</span>
       `;
 
       const cells = Array.from({ length: 7 }, (_, q) => {
@@ -410,26 +410,26 @@
       ledger.innerHTML = `
         <div class="v1-cf-summary">
           <div class="v1-cf-stat">
-            <span>Feedback Mode & Fitted Factor</span>
-            <strong>${st.activeMode === 'sampled' ? 'Marginal Sampling (α = 0.90)' : 'Approved-Only Stream (α = 1.10)'}</strong>
+            <span>Retraining policy and assumed factor</span>
+            <strong>${st.activeMode === 'sampled' ? 'Marginal loans added (if α = 0.90)' : 'Approved-Only Stream (α = 1.10)'}</strong>
           </div>
           <div class="v1-cf-stat ${st.breached ? 'is-breach' : 'is-pass'}">
-            <span>Quarter k = ${st.k} TPR Disparity (5.00 pp Gate)</span>
-            <strong>${st.gap.toFixed(2)} pp · ${st.breached ? 'BREACH (> 5.00 pp)' : 'PASS (≤ 5.00 pp)'}</strong>
+            <span>Quarter ${st.k} gap (5.00 pp limit)</span>
+            <strong>${st.gap.toFixed(2)} pp · ${st.breached ? 'above limit' : 'within limit'}</strong>
           </div>
         </div>
-        <div class="v1-cf-strip" aria-label="Quarterly TPR disparity from Q0 to Q6">${cells}</div>
+        <div class="v1-cf-strip" aria-label="Launch gap and quarterly projections through Q6">${cells}</div>
       `;
 
       readout.textContent =
         st.activeMode === 'sampled'
           ? st.k === 0
-            ? 'At launch (k = 0), TPR disparity across qualified applicants starts at 3.00 pp while loans issued to sampled marginal applicants gather follow-up repayment labels.'
-            : `Projected Δ(${st.k}) = 3.00 × 0.90^${st.k} = ${st.gap.toFixed(2)} pp: observing repayment on loans issued to sampled marginal applicants damps disparity if α = 0.90 holds (refit α at each audit).`
-          : `Projected Δ(${st.k}) = 3.00 × 1.10^${st.k} = ${st.gap.toFixed(2)} pp · ${
+            ? 'The launch gap is 3.00 pp. The team will follow repayment on the marginal loans for retraining.'
+            : `Projected Δ(${st.k}) = 3.00 × 0.90^${st.k} = ${st.gap.toFixed(2)} pp: the estimate assumes α = 0.90. The team refits α using the full audit.`
+          : `${st.k === 0 ? 'Launch' : st.k === 1 ? 'Audit estimate' : 'Projected'} Δ(${st.k}) = 3.00 × 1.10^${st.k} = ${st.gap.toFixed(2)} pp · ${
               st.breached
-                ? 'Crossed 5.00 pp release threshold (crossing k* = 5.36 → quarter 6).'
-                : `Remaining headroom before 5.00 pp breach: ${(GATE_PP - st.gap).toFixed(2)} pp.`
+                ? 'The first projected quarterly breach occurs in quarter 6. The audit must establish whether the gap exceeds the limit.'
+                : `Distance to the 5.00 pp limit: ${(GATE_PP - st.gap).toFixed(2)} pp.`
             }`;
 
       root.dataset.step = String(index);
@@ -442,11 +442,11 @@
       root,
       outer: context.outer,
       layout: 'compact',
-      title: 'Why can a model that passes its 5.00 pp fairness gate at launch breach it after 6 quarters?',
+      title: 'How can the TPR gap exceed the 5.00 pp limit after 6 quarters?',
       intro:
-        'Trace how censored denial outcomes amplify a 3.00 pp launch gap past the 5.00 pp release threshold by quarter 6 unless marginal sampling intervenes.',
+        'Compare the projected TPR gaps after 6 quarters when retraining uses approved loans alone or also includes a sample of marginal denials.',
       scope:
-        'Modeled closed-loop disparity recurrence Δ(k) = Δ(0)·α^k from mlsysim Scenarios.CreditServiceBiasFeedback (BiasFeedbackLoop): launch TPR gap Δ(0) = 3.00 pp, release threshold 5.00 pp, approved-only fitted factor α = 1.10 (next audit 3.30 pp, breaching at k = 6 with 5.31 pp), and declared marginal-sampling factor α = 0.90 (1.59 pp at k = 6). Local constant-multiplier geometric projection; refitting is required at each audit.',
+        'The independent audit samples at random from all denials in each group. It issues the sampled loans, follows repayment, and combines the results with routine records using the sampling probabilities. A separate retraining policy samples only denials near the cutoff. That sample cannot estimate the whole group’s rate on its own. Each projection holds the fitted factor fixed. The team refits it at each audit.',
       viewControls,
       steps,
       render(i, { stage, details }) {

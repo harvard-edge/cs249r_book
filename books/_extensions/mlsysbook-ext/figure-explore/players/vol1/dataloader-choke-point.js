@@ -83,12 +83,12 @@
         {
           label: 'Hit 3,500 img/s host cap at 10 workers',
           description:
-            'Because 3,500 ÷ 375 ≈ 9.33, the tenth worker hits the 3,500 img/s host input-pipeline cap (losing 250 img/s of raw 3,750 img/s capacity to serial decompression, shared memory, and lock overhead) while 1-GPU training stays at 3,200 img/s.'
+            'Because 3,500 ÷ 375 ≈ 9.33, the tenth worker hits the 3,500 img/s host input-pipeline cap (250 img/s below the sum of the workers’ individual rates) while 1-GPU training stays at 3,200 img/s.'
         },
         {
           label: 'Add zero gain at 16 workers; expose node limit',
           description:
-            'Scaling to 16 workers adds 0 img/s on 1 GPU (3,200 img/s), and on multi-GPU hosts the 3,500 img/s ceiling starves 2 GPUs (54.7% of 6,400 img/s) or an 8-GPU node (13.7% of 25,600 img/s) without extra host cores, dedicated decode offload, or bypassing JPEG decode.'
+            'Scaling to 16 workers adds 0 img/s on 1 GPU (3,200 img/s), and on multi-GPU hosts the 3,500 img/s ceiling starves 2 GPUs (54.7% of 6,400 img/s) or an 8-GPU node (13.7% of 25,600 img/s) at that host limit.'
         }
       ],
       2: [
@@ -115,12 +115,12 @@
         {
           label: 'Pin against 3,500 img/s host cap at 10 workers',
           description:
-            'A tenth worker adds only 125 img/s before pinning against the 3,500 img/s host decode ceiling (54.7% of 6,400 img/s met, leaving 2,900 img/s permanently starved on this host).'
+            'A tenth worker adds only 125 img/s before pinning against the 3,500 img/s host decode ceiling (54.7% of 6,400 img/s met, leaving 2,900 img/s of demand unmet).'
         },
         {
           label: 'Stay host-capped at 16 workers (54.7% ceiling)',
           description:
-            'Even at 16 workers, training remains pinned at min(3,500, 6,400) = 3,500 img/s (and would drop to 13.7% on an 8-GPU 25,600 img/s node); lifting the ceiling requires more host cores, dedicated or GPU decode offload, or bypassing JPEG decode.'
+            'Even at 16 workers, training remains pinned at min(3,500, 6,400) = 3,500 img/s (54.7% of demand). With eight GPUs the same 3,500 img/s would meet 13.7% of demand.'
         }
       ]
     };
@@ -197,46 +197,14 @@
       const yCpu = Y(cpuSupply);
       const yAch = Y(Math.min(achieved, HOST_CAP));
 
-      // Top-of-chart reference notice in 2-GPU mode explaining off-scale 6,400 img/s demand
-      if (accelCount > 1) {
-        const bw = 2050 * uScale;
-        const bh = 78 * uScale;
-        const bx = (xLeft + xRight - bw) / 2;
-        const by = yTop + 18 * uScale;
-        const bfs = 42 * uScale;
-        dynLayer.append(
-          mk('rect', {
-            x: bx.toFixed(1),
-            y: by.toFixed(1),
-            width: bw.toFixed(1),
-            height: bh.toFixed(1),
-            rx: (12 * uScale).toFixed(1),
-            fill: '#FCE4CC',
-            stroke: '#E67817',
-            'stroke-width': (4 * uScale).toFixed(1)
-          }),
-          mk(
-            'text',
-            {
-              x: (bx + bw / 2).toFixed(1),
-              y: (by + bh / 2 + bfs * 0.34).toFixed(1),
-              'text-anchor': 'middle',
-              'font-size': bfs.toFixed(1),
-              'font-weight': '700',
-              fill: '#7A3E08'
-            },
-            '2-GPU demand: 6,400 img/s (above y-axis; red line = 1-GPU 3,200 reference)'
-          )
-        );
-      }
-
-      // Vertical worker cursor across plot frame
+      // Stop above the legend when the cursor enters the lower-right corner.
+      const cursorBottom = xCur >= 2340 * uScale ? 1690 * uScale : yBot;
       dynLayer.append(
         mk('line', {
           x1: xCur.toFixed(1),
           y1: yTop.toFixed(1),
           x2: xCur.toFixed(1),
-          y2: yBot.toFixed(1),
+          y2: cursorBottom.toFixed(1),
           stroke: saturated ? '#008F45' : '#006395',
           'stroke-width': (6 * uScale).toFixed(1),
           'stroke-dasharray': `${18 * uScale} ${11 * uScale}`
@@ -346,8 +314,11 @@
       readout.textContent = satSnap
         ? `Accelerator-saturated regime: CPU supply (${cpuSnap.toLocaleString()} img/s) ≥ sustained demand (${gpuDemand.toLocaleString()} img/s); extra CPU workers add 0 img/s.`
         : accelCount > 1 && cpuSnap >= HOST_CAP
-          ? `Host choke point: CPU decode capped at 3,500 img/s leaves ${accelCount} accelerators short by ${shortfallSnap.toLocaleString()} img/s (remediate via extra host cores, dedicated or GPU decode offload, or bypassing JPEG decode).`
+          ? `Host choke point: CPU decode capped at 3,500 img/s leaves ${accelCount} accelerators short by ${shortfallSnap.toLocaleString()} img/s.`
           : `CPU-starved regime: host supply falls ${shortfallSnap.toLocaleString()} img/s short of sustained demand (${utilSnap.toFixed(1)}% met).`;
+      if (accelCount > 1) {
+        readout.textContent += ' The dashed line and the training rate on the chart refer to one GPU. The two-GPU demand lies above the plot.';
+      }
 
       root.dataset.step = String(currentStep);
       root.dataset.workers = String(wSnap);
