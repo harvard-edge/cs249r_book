@@ -29,13 +29,13 @@ const position=(b,t)=>[
 const chartFont={'font-family':'Arial, sans-serif','font-size':9*600/72};
 function moveGrowthLabel() {
   // Cover only the raster text and arrow, restoring the 16k grid dashes.
-  const [gx,gy]=position(4,22200);
+  const [gx,gy]=position(4,20600);
   extra.append(
     sv('rect',{x:1360,y:plotY(1318),width:495,height:plotY(1410)-plotY(1318),fill:'white'}),
     sv('rect',{x:1620,y:plotY(1410),width:112,height:plotY(1584)-plotY(1410),fill:'white'}),
     sv('line',{x1:1823,x2:1823,y1:plotY(1325),y2:plotY(1410),stroke:'#eaeaea','stroke-width':7,'stroke-dasharray':'25 10'}),
-    sv('text',{...chartFont,x:gx-120,y:gy-180,'text-anchor':'middle',fill:'#333'},'Linear Growth'),
-    sv('path',{d:`M${gx-75} ${gy-145} l63 120 m-29 -20 l29 20 -1 -35`,fill:'none',stroke:'black','stroke-width':8,'stroke-linecap':'round','stroke-linejoin':'round'})
+    sv('text',{...chartFont,x:gx-120,y:gy-150,'text-anchor':'middle',fill:'#333'},'Linear Growth'),
+    sv('path',{d:`M${gx-66} ${gy-124} l54 99 m-29 -20 l29 20 -1 -35`,fill:'none',stroke:'black','stroke-width':8,'stroke-linecap':'round','stroke-linejoin':'round'})
   );
 }
 const baseDescriptions=steps.map(s=>s.description);function pending(to){steps[to].description=baseDescriptions[to];const p=root.querySelector('.mlsys-original-narration p');if(p)p.textContent=steps[to].description;}

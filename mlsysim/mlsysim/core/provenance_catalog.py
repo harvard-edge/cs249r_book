@@ -435,6 +435,19 @@ FRANKA_FER_CONTROL_LIMITS = _ds(
     ),
 )
 
+FRANKA_RESEARCH_3 = _ds(
+    "prov:franka-research-3-datasheet",
+    "Franka Robotics, Franka Research 3 datasheet, document R02212, release 2.3 (October 2025)",
+    "https://franka.de/hubfs/Datasheet%20Franka%20Research%203_R02212_2.3_EN.pdf",
+    verified="2026-12-27",
+    notes=(
+        "Arm v2.1: 7 degrees of freedom, rated payload 3 kg, weight about 18.3 kg, joint torque "
+        "limits 87 Nm (A1-A4) and 12 Nm (A5-A7), Cartesian velocity up to 2 m/s at the TCP. The "
+        "1 kHz control rate is from the Franka Control Interface documentation, "
+        "https://frankarobotics.github.io/docs/overview.html."
+    ),
+)
+
 FRANKA_FER_STOPPING_TIMES = _ds(
     "prov:franka-fer-handbook-stopping",
     "Franka Emika Robot Instruction Handbook (October 2021), 'Stopping time and "
@@ -1013,7 +1026,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments, 527 skills, and 160,266 tasks, pooled from 60 existing robot datasets; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(
@@ -1029,7 +1042,7 @@ BRIDGE_DATA_V2_DATASET = _lit(
     "Walke et al. (2023), BridgeData V2: A Dataset for Robot Learning at Scale, CoRL 2023",
     url="https://arxiv.org/abs/2308.12952",
     verified="2026-12-17",
-    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3).",
+    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3); 5 Hz control frequency.",
 )
 
 ALOHA_BIMANUAL_DATASET = _lit(
@@ -1257,6 +1270,12 @@ MOORE_1975 = _lit(
     url="https://ieeexplore.ieee.org/document/1478174",
     verified="2026-12-20",
 )
+EPOCH_NOTABLE_COMPUTE_TREND_2024 = _lit(
+    "prov:epoch-notable-compute-trend-2024",
+    "Rahman and Owen (2024), The training compute of notable AI models has been doubling roughly every six months, Epoch AI",
+    url="https://epoch.ai/data-insights/compute-trend-post-2010",
+    verified="2026-12-27",
+)
 AMODEI_HERNANDEZ_2018 = _lit(
     "prov:amodei-hernandez-2018",
     "Amodei and Hernandez (2018), AI and Compute, OpenAI: training compute of the largest runs since 2012 doubled every 3.4 months",
@@ -1465,6 +1484,8 @@ SWITCH_OPTICS_REFERENCE = _conv(
     "prov:switch-optics-reference",
     "Datacenter switch-ASIC capacity (51.2T/102.4T) and 400G optics power (pluggable/CPO) reference figures",
     notes=(
+        "The 10 W per 400G pluggable module (about 25 pJ/bit) is an MLSysIM sizing assumption with no published source; "
+        "a link has two modules. "
         "The 10 W per 400G co-packaged optics port is an MLSysIM sizing assumption with no published source. "
         "CPO Assembly Guidance Document v1.0, Section 3, Table 2, p. 8, budgets 8 W per 400G "
         "for the optical module in a 51T assembly (Poptic). The switch IC has a separate budget. "
@@ -1804,6 +1825,7 @@ TPU_V4_POD_ENVELOPE = _est(
     "TPU v4 pod envelope: chips and memory from Jouppi et al. (2023), Table 4; pod power an MLSysIM estimate",
     notes=(
         "Table 4 gives a largest-scale configuration of 4,096 chips and 32 GiB of HBM2 per chip (128 TiB per pod). "
+        "Zu et al. (2024), Resiliency at Scale (NSDI): 'a cube is a hardware unit with 64 TPU chips arranged in a 4x4x4 3D mesh'. "
         "The 3 MW pod power is an MLSysIM assumption with no published source. Its boundary is unknown. "
         "Jouppi et al. (2023), Table 4, p. 7, report a maximum of 192 W per chip for the ASIC and HBM. "
         "At that maximum, 4,096 chips draw 0.786 MW. The assumed envelope is about 3.81 times that total. "
@@ -2304,8 +2326,8 @@ FABRIC_OVERSUBSCRIPTION_PROFILES = _est(
 # --- Economics ---
 NETWORK_CABLING_PRICES_2024 = _est(
     "prov:network-cabling-prices-2024",
-    "Illustrative 400G-class link-media prices (DAC, AOC, optical link)",
-    notes="Documented teaching assumption: ~$50 per DAC, ~$500 per AOC or per optical link; order-of-magnitude list prices, not a vendor quote.",
+    "Illustrative 400G-class link-media prices (DAC, AOC, optical module)",
+    notes="Documented teaching assumption: ~$50 per DAC, ~$500 per AOC or per pluggable optical module (two modules per optical link); order-of-magnitude list prices, not a vendor quote.",
     verified=_V,
 )
 ML_ENGINEER_LOADED_RATE = _est(
@@ -2762,7 +2784,35 @@ SICK_DETEC4_SET_30_450 = _ds(
 
 # --- Course-overview anchors: BLOOM's published run files, Alps, ChatGPT traffic ---
 
-# --- SWE-bench Verified: task count and the public leaderboard ---
+# --- Evaluation sets: task and question counts ---
+SWE_BENCH_VERIFIED = _lit(
+    "prov:openai-swe-bench-verified-2024",
+    "OpenAI (2024), Introducing SWE-bench Verified",
+    url="https://openai.com/index/introducing-swe-bench-verified/",
+    verified="2026-12-27",
+    notes="'a subset of the original test set from SWE-bench, consisting of 500 samples verified to be non-problematic by our human annotators.'",
+)
+SWE_BENCH_LITE = _lit(
+    "prov:swe-bench-lite-2024",
+    "Jimenez, Yang, and Geng (2024), SWE-bench Lite",
+    url="https://www.swebench.com/lite.html",
+    verified="2026-12-27",
+    notes="'sampled 300 test instances and 23 development instances'. Only the test instances are stored.",
+)
+HENDRYCKS_MMLU = _lit(
+    "prov:hendrycks-mmlu-2021",
+    "Hendrycks et al. (2021), Measuring Massive Multitask Language Understanding",
+    url="https://arxiv.org/abs/2009.03300",
+    verified="2026-12-27",
+    notes="57 tasks and 14,079 test questions as the paper states them. The Hugging Face copy cais/mmlu holds 14,042 test rows.",
+)
+CHEN_HUMANEVAL = _lit(
+    "prov:chen-humaneval-2021",
+    "Chen et al. (2021), Evaluating Large Language Models Trained on Code",
+    url="https://arxiv.org/abs/2107.03374",
+    verified="2026-12-27",
+    notes="'a set of 164 hand-written programming problems, which we call the HumanEval dataset'.",
+)
 
 # --- Course-overview anchors: robot fleets and one mobile manipulator's datasheets ---
 

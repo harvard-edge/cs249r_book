@@ -115,22 +115,22 @@
         {
           label: 'Trigger PFC PAUSE at 2.40 MB (0.77 μs)',
           description:
-            'At t = 0.77 μs, occupancy crosses the 6-cell PAUSE threshold (2.40 MB) and launches a link-level PFC PAUSE frame toward ingress ports while the remaining 4 headroom cells (1.60 MB) buy only 0.52 μs of absorption.'
+            'Suppose the switch sends PFC PAUSE at the sixth cell, when the queue holds 2.40 MB. This takes 0.77 μs. At the same fill rate, the remaining 1.60 MB of headroom lasts 0.52 μs.'
         },
         {
           label: 'Fill headroom to 3.20 MB at 1.03 μs',
           description:
-            'Because congestion feedback takes a 5 μs round trip (250 KB single-path bandwidth-delay product), all 63 ingress ports keep transmitting unimpeded at t = 1.03 μs, filling 8 of 10 cells (3.20 MB) while PAUSE is in flight.'
+            'If all 63 ports keep sending, the queue reaches 3.20 MB at 1.03 μs. A local pause must stop the incoming traffic soon enough for the last packets in flight to fit.'
         },
         {
-          label: 'Overflow 4 MB at 1.29 μs before feedback',
+          label: 'Fill 4 MB at 1.29 μs before ECN feedback',
           description:
-            'By t = 1.29 μs (about 1.3 μs, barely one-quarter of a 5 μs first-byte ECN round trip), all 10 cells (4.00 MB, 80 μs of egress drain time) saturate and excess packets drop unless larger headroom or staged reductions bound fan-in.'
+            'At 1.29 μs the 4 MB buffer is full. Further arrivals above the egress rate cause drops. If arrivals stop here, the port takes 80 μs to drain the buffer.'
         },
         {
-          label: 'Pass 5.00 μs ECN RTT; risk PFC spreading',
+          label: 'Compare ECN feedback with the local pause',
           description:
-            'At t = 5.00 μs (one 5 μs round trip after the first queued byte, 15.50 MB net demand), earliest-byte ECN arrives far too late; PFC PAUSE emitted at 0.77 μs completes a 5 μs RTT at t = 5.77 μs (17.90 MB demand), and pausing spine uplinks during an 80 μs drain spreads backpressure.'
+            'Even if the first packet carries an ECN mark, feedback reaches the sender at 5.00 μs. By then the excess arrivals total 15.50 MB if the burst continues. PFC acts on each incoming link. Its local response time determines whether the headroom suffices.'
         }
       ],
       tree8: [
@@ -147,7 +147,7 @@
         {
           label: 'Stay at 0.27 MB at 0.77 μs (no PAUSE)',
           description:
-            'At t = 0.77 μs—when 63:1 leaf incast already crossed the 2.40 MB PAUSE threshold—staged 8:1 fan-in has queued only 0.27 MB inside cell 1, keeping PFC PAUSE idle.'
+            'When the 63:1 burst reaches the illustrative PAUSE threshold at 0.77 μs, the 8:1 burst has queued 0.27 MB. This is below the threshold of 2.40 MB.'
         },
         {
           label: 'Reach 0.36 MB at 1.03 μs inside cell 1',
@@ -155,14 +155,14 @@
             'At t = 1.03 μs, buffered occupancy sits at 0.36 MB (90% of cell 1), leaving 91.0% of the 4 MB dynamic port buffer free.'
         },
         {
-          label: 'Hold 0.45 MB at 1.29 μs (vs. 4 MB overflow)',
+          label: 'Hold 0.45 MB at 1.29 μs (vs. 4 MB full)',
           description:
-            'At t = 1.29 μs—the exact instant 63:1 flat incast overflows all 4.00 MB—staged 8:1 fan-in queues just 0.45 MB (9 μs drain wait).'
+            'When the 63:1 burst fills the buffer at 1.29 μs, the 8:1 burst has queued 0.45 MB. If arrivals stop, the port drains that queue in 9 μs.'
         },
         {
           label: 'Queue 1.75 MB at 5.00 μs (11.43 μs to full)',
           description:
-            'When the 5 μs ECN round trip completes at t = 5.00 μs, only 1.75 MB (below the 2.40 MB PAUSE threshold) is queued; sustained 8:1 arrivals would take 11.43 μs to fill 4 MB, giving end-to-end rate control over 2× the RTT to react.'
+            'After 5 μs, the 8:1 burst has queued 1.75 MB. At this rate the buffer takes 11.43 μs to fill. Feedback from an early mark can reach the sender before the buffer fills.'
         }
       ],
       ring1: [
@@ -182,19 +182,19 @@
             'At t = 0.77 μs, occupancy stays at 0.00 MB well below the 2.40 MB PAUSE threshold, emitting zero link-level pause frames.'
         },
         {
-          label: 'Stream cut-through at 1.03 μs (250 KB BDP)',
+          label: 'Match ingress to egress at 1.03 μs',
           description:
-            'At t = 1.03 μs, bytes stream straight through to the Receiver with only the 250 KB single-path 5 μs bandwidth-delay product in flight on the wire.'
+            'At 1.03 μs the port still receives and sends at the same rate. Over a 5 μs round trip it can transmit 250 KB.'
         },
         {
-          label: 'Avoid 1.29 μs overflow across all 4 MB',
+          label: 'Keep the buffer empty at 1.29 μs',
           description:
-            'At t = 1.29 μs—where 63:1 flat incast overflows all 4 MB—the 1:1 ring leaves all 4.00 MB of dynamic port buffer headroom untouched.'
+            'At 1.29 μs the 63:1 burst fills the buffer. The single ring flow leaves all 4 MB free.'
         },
         {
           label: 'Complete 5.00 μs RTT with zero queue delay',
           description:
-            'Through t = 5.00 μs and beyond, 1:1 ring scheduling eliminates many-to-one fan-in bursts entirely, trading O(N) hop latency for zero switch buffer saturation.'
+            'The ring exchanges chunks point to point. This port stays empty in the single-flow example. Several rings can still compete for the same egress link.'
         }
       ]
     };
@@ -328,7 +328,7 @@
         pat.netMbPerUs === 0
           ? '50 GB/s in = 50 GB/s out (no queue)'
           : overflowed
-            ? 'overflow drops packets (< 5 μs RTT)'
+            ? 'Continued excess arrivals cause drops'
             : paused
               ? 'PAUSE triggered · filling headroom'
               : `drain wait ${drainUs.toFixed(0)} μs at 50 GB/s`;
@@ -394,13 +394,14 @@
       }
 
       if (patternKey !== 'incast63') {
-        const barW = Math.max(8, (480 * pat.offeredGbs) / 3150);
+        const rateScale = 480 / PATTERNS.incast63.offeredGbs;
+        const barW = rateScale * pat.offeredGbs;
         flowLayer.append(
           mk('rect', { x: 158, y: 271, width: 490, height: 50, fill: '#ffffff' }),
           mk('rect', {
             x: 160,
             y: 274,
-            width: barW.toFixed(1),
+            width: barW.toFixed(2),
             height: 20,
             fill: '#fef3c7',
             stroke: '#d97706',
@@ -411,7 +412,7 @@
             { x: Math.max(174, 168 + barW), y: 288, 'font-size': '12', 'font-weight': '700', fill: '#b45309' },
             `${pat.offeredGbs} GB/s (${pat.name})`
           ),
-          mk('rect', { x: 160, y: 300, width: 8, height: 20, fill: '#d97706' }),
+          mk('rect', { x: 160, y: 300, width: (rateScale * pat.egressGbs).toFixed(2), height: 20, fill: '#d97706' }),
           mk('text', { x: 174, y: 314, 'font-size': '12', 'font-weight': '700', fill: '#b45309' }, '50 GB/s'),
           mk(
             'text',
@@ -464,7 +465,7 @@
           ? 'Point-to-point ring AllReduce matches 50 GB/s ingress to 50 GB/s egress (ρ = 1.0), eliminating many-to-one fan-in queueing.'
           : patternKey === 'tree8'
             ? `Staged 8:1 reduction lowers net fill to 0.35 MB/μs, extending 4 MB fill time under sustained arrivals from 1.29 μs to 11.43 μs (> 2× the 5.00 μs ECN RTT).`
-            : `Queue Q(t) = min(4.00 MB, 3.10 MB/μs × ${spec.tUs.toFixed(2)} μs) = ${occMb.toFixed(2)} MB · Drain delay = ${drainUs.toFixed(0)} μs · PFC PAUSE RTT lands at 5.77 μs.`;
+            : `Queue Q(t) = min(4.00 MB, 3.10 MB/μs × ${spec.tUs.toFixed(2)} μs) = ${occMb.toFixed(2)} MB · Drain delay = ${drainUs.toFixed(0)} μs · PAUSE headroom lasts 0.52 μs at full rate.`;
 
       root.dataset.step = String(index);
       root.dataset.pattern = patternKey;
@@ -475,11 +476,11 @@
       root,
       outer: context.outer,
       layout: 'compact',
-      title: 'Why does a 63-port leaf incast burst overflow a 4 MB port buffer before 5 μs feedback arrives?',
+      title: 'Why can a 63-port incast fill a 4 MB buffer before ECN feedback arrives?',
       intro:
-        'Trace 63 leaf ingress ports injecting 3.15 TB/s into one 50 GB/s egress port until its 4 MB buffer overflows in 1.29 μs before 5 μs feedback arrives.',
+        'At the full arrival rate, the buffer fills in 1.29 μs. ECN feedback takes 5 μs. Whether a local pause prevents a drop depends on how much headroom remains when the switch sends it.',
       scope:
-        'Modeled physically realizable single-switch RoCE fan-in from mlsysim Scenarios.IncastSuperPodUnit (IncastBurst): radix-64 NDR leaf switch with up to 63 ingress ports (31 local GPU links plus 32 spine uplinks; 193 further streams in a 256-GPU burst queue upstream at spine switches first) at 50 GB/s each (3.15 TB/s offered, 3.10 TB/s net fill) targeting one 400 Gb/s (50 GB/s) egress port with a 4 MB dynamic port buffer (10 cells × 0.40 MB, 80 μs full drain time) and a 5 μs feedback round trip (250 KB single-path BDP). Staged 8:1 and 1:1 ring modes illustrate spatial collective mitigation.',
+        'Modeled physically realizable single-switch RoCE fan-in from mlsysim Scenarios.IncastSuperPodUnit (IncastBurst): radix-64 NDR leaf switch with up to 63 ingress ports (31 local GPU links plus 32 spine uplinks; 193 further streams in a 256-GPU burst queue upstream at spine switches first) at 50 GB/s each (3.15 TB/s offered, 3.10 TB/s net fill) targeting one 400 Gb/s (50 GB/s) egress port with a 4 MB dynamic port buffer (10 cells × 0.40 MB, 80 μs full drain time) and a 5 μs feedback round trip (250 KB single-path BDP). The 2.40 MB PAUSE threshold is illustrative. The trace assumes that arrivals continue at the offered rate. The 8:1 tree and 1:1 ring show alternative traffic patterns at this port.',
       viewControls,
       steps,
       render(i, { stage, details }) {

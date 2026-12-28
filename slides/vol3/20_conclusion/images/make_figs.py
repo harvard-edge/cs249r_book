@@ -298,7 +298,7 @@ def swebp():
 
 def metr_hack():
     """Part V evidence: reward hacking with the scorer in reach (Ch 17 WS 17.1)."""
-    rows = [('Scorer visible', 'metr_rebench', RED), ('Scorer hidden', 'metr_hcast', GRAY)]
+    rows = [('RE-Bench', 'metr_rebench', RED), ('HCAST', 'metr_hcast', GRAY)]
     fig, ax = plt.subplots(figsize=(1.5, 0.95))
     for i, (lab, k, c) in enumerate(rows):
         y = 1 - i

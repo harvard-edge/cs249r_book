@@ -350,7 +350,7 @@ for k in (1, 2, 3):
     ax.set_yticklabels([r[0] for r in rows], fontsize=12, fontweight='bold')
     ax.set_xlim(0, 560)
     ax.set_ylim(-0.5, 2.85)
-    ax.set_xlabel('Expected irreversible loss per task ($), illustrative')
+    ax.set_xlabel('Expected irreversible loss per attempt ($), illustrative')
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / f'loss_step{k}.svg')

@@ -1,0 +1,98 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol1/09_data_selection/09_data_selection.qmd
+calculations:
+  - id: webtext-passes
+    values:
+      budget: Scenarios.Gpt2XlWebTextCorpus.training_flops.m_as("flop")
+      parameters: Scenarios.Gpt2XlWebTextCorpus.workload.parameters.m_as("param")
+      work: Literature.Chinchilla.ComputeConstant.magnitude
+      corpus: Scenarios.Gpt2XlWebTextCorpus.corpus_bytes.m_as("byte")
+      bytes_per_token: Scenarios.Gpt2XlWebTextCorpus.bytes_per_token.m_as("byte/count")
+      presentations: budget / (work * parameters)
+      positions: corpus / bytes_per_token
+      passes: presentations / positions
+    lines:
+      - '\text{tokens processed} = <budget:.1e> / (<work> \times <parameters:.1e>) \approx <presentations:.2e>'
+      - '\text{passes} = <presentations:.2e> / (<corpus:.0e>\ \text{B} / (<bytes_per_token>\ \text{B/token})) \approx <passes:.1f>'
+  - id: imagenet-work
+    values:
+      images: Datasets.ImageNet.training_examples.m_as("count")
+      work: Scenarios.ResNet50HalfImageNetIcr.training_flops_per_sample.m_as("GFLOP")
+      keep: Scenarios.ResNet50HalfImageNetIcr.keep_fraction
+      full: images * work * BILLION
+      subset: full * keep
+      gain_full: Scenarios.ResNet50HalfImageNetIcr.gain_full
+      gain_subset: Scenarios.ResNet50HalfImageNetIcr.gain_subset
+      ratio: (gain_subset / subset) / (gain_full / full)
+    lines:
+      - '\text{all: } <images:,> \times <work>\ \text{GFLOPs} \approx <full:.2e>\ \text{FLOPs}'
+      - '\text{half: } <images:,> \times <work>\ \text{GFLOPs} \times <keep> \approx <subset:.3e>\ \text{FLOPs}'
+      - '\text{ICR ratio} = (<gain_subset> / (<subset:.3e>)) / (<gain_full> / (<full:.2e>)) \approx <ratio:.1f>'
+  - id: scoring-frequency
+    values:
+      keep: Scenarios.ResNet50TenPercentCoresetH100.keep_fraction
+      epochs: Scenarios.ResNet50TenPercentCoresetH100.epochs
+      factor: Scenarios.ResNet50TenPercentCoresetH100.training_flops_factor
+      once: {given: 1, source: "09_data_selection.tex, Rescoring every epoch, ResNet-50 scores once in scoreboard_step2"}
+      every: epochs
+      saved_once: 100 * (1 - keep - once / (epochs * factor))
+      saved_every: 100 * (1 - keep - every / (epochs * factor))
+    lines:
+      - '\text{score once: } 1 - <keep:.2f> - <once> / (<epochs> \times <factor>) \approx <saved_once:.1f>\%'
+      - '\text{each epoch: } 1 - <keep:.2f> - <every> / (<epochs> \times <factor>) \approx <saved_every:.1f>\%'
+  - id: page-pairs
+    values:
+      pages: Scenarios.Gpt2WebTextNearDuplicates.documents
+      others: pages - 1
+      pairs: pages * others / 2
+    lines:
+      - '\text{pairs} = \text{pages} \times \text{other pages per page} / 2'
+      - '<pages:,> \times <others:,> / 2 = <pairs:,>'
+  - id: fineweb-flag
+    values:
+      bands: {given: 14, source: "datatrove examples/fineweb.py at acd431b, MinhashConfig.num_buckets"}
+      hashes: {given: 8, source: "datatrove examples/fineweb.py at acd431b, MinhashConfig.hashes_per_bucket"}
+      target: {given: 0.5, source: "09_data_selection.tex, FineWeb data card slide, even chance of a flag"}
+      similarity: (1 - (1 - target) ** (1 / bands)) ** (1 / hashes)
+      probability: calc_lsh_candidate_probability(similarity, bands, hashes)
+    lines:
+      - 'P(\text{flag}) = 1 - (1 - <similarity:.4f>^{<hashes>})^{<bands>} \approx <probability:.2f>'
+      - 's = (1 - (1 - <target:.2f>)^{1/<bands>})^{1/<hashes>} \approx <similarity:.4f>'
+  - id: pruning-energy
+    values:
+      epochs: Scenarios.ResNet50HalfCoresetEpochH100.epochs
+      full: Scenarios.ResNet50HalfCoresetEpochH100.epoch_time.m_as("s")
+      subset: Scenarios.ResNet50HalfCoresetEpochH100.pruned_epoch_time.m_as("s")
+      score: Scenarios.ResNet50HalfCoresetEpochH100.score_time().m_as("s")
+      power: Hardware.Cloud.H100.tdp.m_as("W")
+      saved: epochs * (full - subset) - score
+      hours: saved / SEC_PER_HOUR
+      energy: power * saved / 1e6
+    lines:
+      - '\text{compute-bound saving} = (<epochs> \times (<full:.4f> - <subset:.4f>) - <score:.4f>)\ \text{s} \approx <saved:,.0f>\ \text{s} \approx <hours:.2f>\ \text{h}'
+      - '\text{energy saved} = <power>\ \text{W} \times <saved:,.0f>\ \text{s} \approx <energy:.3f>\ \text{MJ}'
+  - id: echo-time
+    values:
+      epochs: Scenarios.ResNet50EchoingH100.epochs
+      images: Scenarios.ResNet50EchoingH100.examples.m_as("count")
+      host: Scenarios.ResNet50EchoingH100.host_rate.m_as("count/s")
+      accelerator: Scenarios.ResNet50EchoingH100.accelerator_rate.m_as("count/s")
+      echo: Scenarios.ResNet50EchoingH100.echo_factor
+      baseline: Scenarios.ResNet50EchoingH100.run_time.m_as("h")
+      repeated: Scenarios.ResNet50EchoingH100.echoed_run_time.m_as("h")
+    lines:
+      - '\text{without echoing: } <epochs> \times <images:,> / (<host:,>\ \text{images/s}) \approx <baseline:.2f>\ \text{h}'
+      - '\text{with echoing: } <epochs> \times <images:,> / (\min(<echo> \times <host:,>, <accelerator:,>)\ \text{images/s}) \approx <repeated:.2f>\ \text{h}'
+  - id: compute-share
+    values:
+      hours: CostBreakdown.train_gpu_hours.m_as("h")
+      rate: CostBreakdown.gpu_rate.m_as("USD/h")
+      acquisition: CostBreakdown.raw_data_cost.m_as("USD")
+      labels: CostBreakdown.label_cost.m_as("USD")
+      storage: CostBreakdown.storage_cost.m_as("USD")
+      compute: hours * rate
+      share: 100 * CostBreakdown.p_compute.m_as("")
+    lines:
+      - '\text{compute share} = \text{compute bill} / \text{total bill}'
+      - '<hours:.4f>\ \text{h} \times \$<rate>/\text{h} \approx \$<compute:.2f>'
+      - '\$<compute:.2f> / (\$<acquisition:,> + \$<labels:,.2f> + \$<storage:.3f> + \$<compute:.2f>) \approx <share:.3f>\%'

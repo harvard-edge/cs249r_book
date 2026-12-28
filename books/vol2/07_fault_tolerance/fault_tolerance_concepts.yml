@@ -20,48 +20,49 @@ concept_map:
     - Hardware lifecycle and hazard rate
     - Software fault detection and prevention
   claims:
-    Fleet failure rate: Independent constant-rate failures compose in series, so system MTBF = MTTF/N turns a 50,000-hour
-      GPU into an interruption every few hours on a 10,000-GPU cluster, and correlated hazards over shared power,
-      switches, and cooling come on top.
-    Fault classification by persistence, manifestation, and scope: 'A fault is placed on three axes that each select
-      part of the response: persistence decides retry, quarantine, or replace-and-restore, manifestation decides
-      whether liveness checks can see it, and scope decides the blast radius.'
-    Silent data corruption verification: 'ECC and link CRCs protect stored and transmitted bits but cannot verify arithmetic, so fleets use
-      selective verification because dedicated dual and triple modular redundancy add 100 and 200 percent
-      hardware overhead, respectively.'
-    Young-Daly checkpoint interval: Expected waste delta/tau + tau/(2M) is minimized at tau* = sqrt(2 delta M),
-      a shallow optimum that tightens only by sqrt(2) when MTBF halves, while the optimized overhead sqrt(2 delta/M)
-      grows as sqrt(N) because M falls as 1/N.
-    Consistent checkpoint cut: A distributed checkpoint is recoverable only when its shards form a consistent cut
-      and a manifest naming every shard is published last, so training uses coordinated checkpoints whose stage-then-publish
+    Fleet failure rate: For independent components whose failures stop the job, the system failure rate grows in proportion
+      to component count while system MTBF falls in inverse proportion if each component has the same constant rate.
+    Fault classification by persistence, manifestation, and scope: A fault's persistence guides the choice of retry or
+      replacement and its scope determines the affected resources, while a corrupted value that raises no error passes
+      every liveness check the fleet runs.
+    Silent data corruption verification: When a worker supplies a corrupt value, AllReduce reduces the supplied contributions
+      without establishing that an *alive* worker computed a *correct* gradient, so the fleet needs an independent check
+      on the arithmetic.
+    Young-Daly checkpoint interval: For a long run with independent constant-rate failures and short, fixed write times,
+      the first-order interval that minimizes time lost to saves and replay scales with the square root of system MTBF,
+      so the optimized waste grows with the square root of component count when each failure stops the job and component
+      rates are identical.
+    Consistent checkpoint cut: A distributed checkpoint is recoverable only when its shards form a consistent cut and
+      a manifest naming every shard is published last, so training uses coordinated checkpoints whose stage-then-publish
       protocol is a two-phase commit.
-    Recovery-time budget and fencing: A cold restart adds detection, relaunch, checkpoint loading, and warmup time to rework, and epochs,
-      leases, and write fencing keep stale workers from corrupting recovered state.
-    Gray failure detection: 'Gray failures can pass liveness checks while slowing synchronous training, so progress measurements
-      guide the choice between mitigation and checkpoint recovery based on the expected cost of continued
-      slowdown versus replacement and replay.'
+    Recovery-time budget and fencing: A cold restart adds detection, relaunch, checkpoint loading, and warmup time to
+      rework, and epochs, leases, and write fencing keep stale workers from corrupting recovered state.
+    Gray failure detection: Gray failures can pass liveness checks while slowing synchronous training, so progress measurements
+      guide the choice between mitigation and checkpoint recovery based on the expected cost of continued slowdown versus
+      replacement and replay.
     Elastic recovery invariants: Elastic recovery turns a permanent capacity loss into a pause plus reduced throughput
       only if the resize preserves effective batch size or a validated learning-rate policy, exactly-once data coverage,
       and reconstructable state for every lost shard.
-    Serving replication sized to state: Serving availability is A = 1 - (1 - a)^r for independent interchangeable replicas of availability
-      a when any survivor can meet the service target alone, and failover requires a retry for stateless
-      workers or state reconstruction for stateful ones.
+    Serving replication sized to state: When any independent replica can meet the service target alone, the service is
+      unavailable only if every replica is down, and failover requires a retry for stateless workers or state reconstruction
+      for stateful ones.
     Graceful degradation ladder: When redundancy cannot meet the latency budget the service descends a ladder validated
-      before the incident (model fallback, feature fallback, load shedding, admission control) with hysteresis and
-      monitoring of the quality it trades.
+      before the incident (model fallback, feature fallback, load shedding, admission control) with hysteresis and monitoring
+      of the quality it trades.
     Fault injection at the decision level: A recovery path is trustworthy only for the fault model it has been exercised
       against, so tests inject faults where recovery decisions are made and assert the invariant each decision depends
       on.
-    Fault-tolerance investment criterion: A protection is worth buying while it removes more expected failure cost
-      than it adds, so the same hot spare that pays for itself beside a 10,000-GPU job is waste beside an 8-GPU one.
-    Observability for one distributed job: Metrics, logs, and traces joined on shared identifiers localize a failure
-      in one job or service, and a training-loss signature or serving symptom becomes evidence only when it maps
-      to a first recovery action.
-    Hardware lifecycle and hazard rate: 'The bathtub model separates infant mortality, useful life, and wear-out, guiding burn-in screening,
-      constant-rate reliability estimates, and preventive replacement.'
-    Software fault detection and prevention: 'Software faults can preserve valid tensor shapes while corrupting computation semantics, so
-      boundary tests, deterministic replay, and recovery drills must verify the invariants that authorize
-      rejection, isolation, rollback, or restoration.'
+    Fault-tolerance investment criterion: Within the limits on recovery time and lost work, extra protection pays for
+      itself when it saves more in expected failure costs than it costs to provide, so a hot spare can pay for a large
+      job and cost too much for a small one.
+    Observability for one distributed job: Metrics, logs, and traces joined on shared identifiers localize a failure in
+      one job or service, and a training-loss signature or serving symptom becomes evidence only when it maps to a first
+      recovery action.
+    Hardware lifecycle and hazard rate: The bathtub model separates infant mortality, useful life, and wear-out, guiding
+      burn-in screening, constant-rate reliability estimates, and preventive replacement.
+    Software fault detection and prevention: Software faults can preserve valid tensor shapes while corrupting computation
+      semantics, so boundary tests, deterministic replay, and recovery drills must verify the invariants that authorize
+      rejection, isolation, rollback, or restoration.
   previews:
     - concept: Interruption economics
       owner: 08_fleet_orchestration
@@ -170,26 +171,28 @@ concept_map:
     - Context Propagation
     - OpenTelemetry
   formulas:
-    - R_{\text{single}}(t) = e^{-\lambda t}
-    - R_{\text{system}}(t) = \prod_{i=1}^{N} R_i(t) = \prod_{i=1}^{N} e^{-\lambda_i t}
-    - R_{\text{system}}(t) = e^{-N\lambda t}
-    - \text{MTBF}_{\text{system}} = \frac{1}{N\lambda} = \frac{\text{MTBF}_{\text{component}}}{N}
-    - \tau_{\text{opt}} = \sqrt{2 \cdot T_{\text{write}} \cdot \text{MTBF}_{\text{system}}}
-    - \text{FIT} = \frac{10^9}{\text{MTBF}}
-    - R_{\text{system}} = \prod_{i=1}^{n} R_i
-    - R_{\text{system}} = 1 - \prod_{i=1}^{n} (1 - R_i)
-    - \lambda_{\text{GPU}} = \frac{1}{50,000} = 2.0 \times 10^{-5} \text{ failures/hour}
-    - \lambda_{\text{PCIe}} = \frac{1}{200,000} = 0.5 \times 10^{-5} \text{ failures/hour}
-    - \lambda_{\text{power/GPU}} = \frac{n_{\text{psu,series}}}{8} \times \frac{1}{100,000} = \frac{0}{8} \times
-      \frac{1}{100,000} = 0 \text{ failures/hour}
-    - \lambda_{\text{network/GPU}} = \frac{1}{8} \times \frac{1}{150,000} = 0.083 \times 10^{-5} \text{ failures/hour}
-    - \lambda_{\text{total/GPU}} = (2.0 + 0.5 + 0.083) \times 10^{-5} = 2.583 \times 10^{-5} \text{ failures/hour}
-    - \lambda_{\text{cluster}} = 10,000 \times 2.583 \times 10^{-5} = 0.2583 \text{ failures/hour}
-    - \text{MTBF}_{\text{cluster}} = \frac{1}{0.2583} = 3.87 \text{ hours}
-    - T_{\text{timeout}} = H + k\sigma_d
-    - O_{\text{ckpt}} = \frac{T_{\text{write}}}{\tau_{\text{opt}}} + \frac{T_{\text{pause}}}{\tau_{\text{opt}}}
-    - T_{\text{recovery}} = T_{\text{detect}} + T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}}
-    - A_{\text{system}} = 1 - (1 - A_{\text{single}})^R
+    - \ComponentReliability(\TimeInstant) = e^{-\ComponentFailureRate \TimeInstant}
+    - \SystemReliability(\TimeInstant) = \prod_{i=1}^{\RequiredComponentCount} {\ComponentReliability}_i(\TimeInstant)
+      = \prod_{i=1}^{\RequiredComponentCount} e^{-\ComponentFailureRate_i \TimeInstant}
+    - \SystemReliability(\TimeInstant) = e^{-\RequiredComponentCount\ComponentFailureRate \TimeInstant}
+    - \SystemMtbf = \frac{1}{\RequiredComponentCount\ComponentFailureRate} = \frac{\ComponentMttf}{\RequiredComponentCount}
+    - \OptimalCheckpointInterval = \sqrt{2 \cdot \CheckpointWriteTime \cdot \SystemMtbf}
+    - \ComponentFailureRate = \text{FIT} \times 10^{-9}\ \text{failures/hour}
+    - \SystemMtbf = \frac{1}{\sum \ComponentFailureRate_i}
+    - \SystemReliability(\TimeInstant) = 1 - \prod_{i=1}^{\RedundantComponentCount} (1 - {\ComponentReliability}_i(\TimeInstant))
+    - \GpuFailureRate = 1/\ComponentMttf\quad\text{(GPU)}
+    - \PcieLinkFailureRate = 1/\ComponentMttf\quad\text{(PCIe link)}
+    - \PerGpuPowerFailureRate = \frac{\SeriesPsuCount}{\AcceleratorsPerNode}\frac{1}{\ComponentMttf}\quad\text{(power
+      supply lifetime)}
+    - \PerGpuNetworkFailureRate = \frac{1}{\AcceleratorsPerNode}\frac{1}{\ComponentMttf}\quad\text{(shared network path
+      lifetime)}
+    - \PerGpuTotalFailureRate = \GpuFailureRate + \PcieLinkFailureRate + \PerGpuPowerFailureRate + \PerGpuNetworkFailureRate
+    - \SystemFailureRate = \AcceleratorCount \PerGpuTotalFailureRate\quad\text{(fleet accelerator count)}
+    - \SystemMtbf = 1/\SystemFailureRate
+    - \HeartbeatTimeout = \HeartbeatInterval+ \TimeoutSafetyMultiplier\NetworkDelayStandardDeviation
+    - \CheckpointOverheadFraction= \frac{\CheckpointWriteTime}{\CheckpointInterval} + \frac{\CheckpointExtraPauseTime}{\CheckpointInterval}
+    - \FailureRecoveryTime= \FailureDetectionTime+ \JobRestartTime+ \CheckpointLoadTime+ \RecoveryWarmupTime
+    - \RedundantServiceAvailability= 1 - (1 - \ReplicaAvailability)^{\RedundantReplicaCount}
   methodologies:
     - MTBF/FIT Analysis
     - Availability Calculation
@@ -257,77 +260,58 @@ concept_map:
       evidence:
       - chapter: 07_fault_tolerance
         concept: Fleet failure rate
-        quote: Independent constant-rate failures compose in series, so system MTBF = MTTF/N turns a 50,000-hour
-          GPU into an interruption every few hours on a 10,000-GPU cluster, and correlated hazards over shared
-          power, switches, and cooling come on top.
+        quote: the system failure rate grows in proportion to component count
       - chapter: 01_introduction
         concept: Synchronous tight coupling
-        quote: Synchronous training advances one shared model state through a barrier every step, so a persistent
-          slowdown on one critical-path worker becomes a step penalty for all, and recovery must restore mutually
-          consistent state across every participant rather than re-execute one task.
+        quote: In synchronous training, a late gradient delays the shared update
     - source: Fault classification by persistence, manifestation, and scope
       predicate: separates silent faults requiring
       target:
         chapter: 07_fault_tolerance
         concept: Silent data corruption verification
-      explanation: Fault classification by persistence, manifestation, and scope separates silent faults requiring
-        Silent data corruption verification.
+      explanation: Fault classification by persistence, manifestation, and scope separates silent faults requiring Silent
+        data corruption verification.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 07_fault_tolerance
         concept: Fault classification by persistence, manifestation, and scope
-        quote: 'A fault is placed on three axes that each select part of the response: persistence decides retry,
-          quarantine, or replace-and-restore, manifestation decides whether liveness checks can see it, and scope
-          decides the blast radius.'
+        quote: corrupted value that raises no error passes every liveness check the fleet runs
       - chapter: 07_fault_tolerance
         concept: Silent data corruption verification
-        quote: 'ECC and link CRCs protect stored and transmitted bits but cannot verify arithmetic, so fleets use
-          selective verification because dedicated dual and triple modular redundancy add 100 and 200
-          percent hardware overhead, respectively.'
+        quote: reduces the supplied contributions without establishing that an *alive* worker computed a *correct* gradient
     - source: Silent data corruption verification
       predicate: is not guaranteed by
       target:
         chapter: 05_collective_communication
         concept: Collective contracts
-      explanation: A correct AllReduce can combine a gradient corrupted before communication; satisfying the
-        collective output contract does not establish that each input was computed correctly.
-      conditions: Arithmetic corruption before communication requires checks beyond collective correctness.
-        Selective verification does not guarantee detection of every corruption.
+      explanation: A correct AllReduce can combine a gradient corrupted before communication; satisfying the collective
+        output contract does not establish that each input was computed correctly.
+      conditions: Arithmetic corruption before communication requires checks beyond collective correctness. Selective
+        verification does not guarantee detection of every corruption.
       status: draft
       evidence:
       - chapter: 07_fault_tolerance
         concept: Silent data corruption verification
-        quote: 'ECC and link CRCs protect stored and transmitted bits but cannot verify arithmetic, so fleets use
-          selective verification because dedicated dual and triple modular redundancy add 100 and 200
-          percent hardware overhead, respectively.'
+        quote: reduces the supplied contributions without establishing that an *alive* worker computed a *correct* gradient
       - chapter: 05_collective_communication
         concept: Collective contracts
-        quote: 'A collective is a contract on what each rank holds afterward, not a schedule or a barrier: AllReduce
-          = ReduceScatter + AllGather, AllToAll is a distributed transpose, and the right primitive is the narrowest
-          one whose output the next computation consumes. Gradient synchronization, the AllReduce of the full
-          gradient that every synchronous data-parallel step repeats, is defined here as the central case.'
+        quote: The operation's contract specifies the output at each rank
     - source: Fleet failure rate
       predicate: requires replacement and reconciliation by
       target:
         chapter: 08_fleet_orchestration
         concept: Scheduler as allocation control plane
-      explanation: Fleet failure rate requires replacement and reconciliation by Scheduler as allocation control
-        plane.
+      explanation: Fleet failure rate requires replacement and reconciliation by Scheduler as allocation control plane.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 07_fault_tolerance
         concept: Fleet failure rate
-        quote: Independent constant-rate failures compose in series, so system MTBF = MTTF/N turns a 50,000-hour
-          GPU into an interruption every few hours on a 10,000-GPU cluster, and correlated hazards over shared
-          power, switches, and cooling come on top.
+        quote: the system failure rate grows in proportion to component count
       - chapter: 08_fleet_orchestration
         concept: Scheduler as allocation control plane
-        quote: A cluster scheduler loses direct observation, atomic effect, and binary failure, so it separates
-          admission, placement, and reconciliation, and reusing a suspect node's accelerators requires versioned
-          allocations, leases, and fencing.
-
+        quote: compares desired allocations with observed node and job state
   learner_graph:
     schema_version: 1
     field_example:
@@ -362,12 +346,12 @@ concept_map:
       predicate: raises demand for
       target: vol2.storage.durable-checkpoint
       explanation: More frequent interruptions change the balance between checkpoint overhead and lost work.
-      conditions: Independent-failure approximations require adjustment for correlated failures and varying
-        checkpoint cost.
+      conditions: Independent-failure approximations require adjustment for correlated failures and varying checkpoint
+        cost.
       status: draft
       evidence:
         section: sec-fault-tolerance-young-daly
-        quote: "Setting the first derivative to zero ($\\frac{d\\CheckpointWasteFraction}{d\\CheckpointInterval} = -\\frac{\\CheckpointWriteTime}{\\CheckpointInterval^2} + \\frac{1}{2 \\cdot \\SystemMtbf} = 0$) directly yields the square-root minimum of @eq-ft-young-daly-interval. As clusters grow, system MTBF drops, so the optimal interval shrinks, demanding higher-bandwidth storage to keep $\\CheckpointWriteTime$ small before checkpoint overhead consumes the cluster's compute capacity. Because the relationship is a square root, halving MTBF tightens the interval by only $\\sqrt{2}\\approx 1.4\\times$, so doubling cluster size raises the average volume of checkpoint traffic by only that factor when checkpoint size and the other assumptions stay fixed. Substituting the optimum back into @eq-ft-checkpoint-waste gives a minimum waste of $\\sqrt{2\\CheckpointWriteTime/\\SystemMtbf}$. Because $\\SystemMtbf$ falls as $1/\\DeviceCount$ under independent failures, that optimized overhead grows as $\\sqrt{\\DeviceCount}$, and doubling the cluster raises it by a factor of $\\sqrt{2}$ even though the interval itself adapts."
+        quote: As clusters grow, system MTBF drops, so the optimal interval shrinks, demanding higher-bandwidth storage
     - id: vol2.field.21
       source: vol2.reliability.consistent-cut
       predicate: is required for correct
@@ -377,5 +361,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670
-        quote: "If workers in a sharded training job save their local shards at different steps without coordinating, rolling one failed worker back to its last save invalidates every peer that already consumed gradients or activations from its later steps. Rollbacks then cascade backward through the run in the classic domino effect [@elnozahy2002survey]. Avoiding that cascade requires choosing how workers coordinate across two orthogonal dimensions. Workers can vary in whether they synchronize to capture a consistent cut, a set of per-worker states that could all have existed at the same moment (**coordinated** versus **uncoordinated checkpointing**\\index{Checkpointing!uncoordinated}\\index{Uncoordinated checkpointing|see{Checkpointing}}). They can also vary in whether they funnel state through one writer or persist shards in parallel (centralized versus distributed checkpointing). Because distributed ML workers exchange state at every step, production training relies on **coordinated checkpointing**\\index{Checkpointing!coordinated}\\index{Coordinated checkpointing|see{Checkpointing}}. In this scheme, workers synchronize at step boundaries, so that all saved shards belong to a single globally consistent recovery line, the consistent cut that every worker rolls back to together. A commit protocol then determines when recovery may use those shards. Once coordination guarantees consistency, the remaining architectural decision is how those shards reach persistent storage: whether workers funnel their state through a single coordinator or write their partitions directly in parallel."
+        quote: all saved shards belong to a single globally consistent recovery line, the consistent cut that every worker
+          rolls back to together.
     maps: []

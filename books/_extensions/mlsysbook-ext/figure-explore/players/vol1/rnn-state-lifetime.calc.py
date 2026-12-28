@@ -48,7 +48,8 @@ def compute():
     assert ('128-dimensional hidden state' in caption or 'RNNUnfoldingStep.hidden_dim_str`-dimensional hidden state' in caption) and ('100-dimensional input' in caption or 'RNNUnfoldingStep.input_dim_str`-dimensional input' in caption)
     assert (f'{n(rec)} MACs for recurrent' in caption or 'RNNUnfoldingStep.recurrent_macs_str` MACs for recurrent' in caption) and (f'plus {n(inp)} for input' in caption or 'plus `{python} RNNUnfoldingStep.input_macs_str` for input' in caption)
     assert (H, I, rec, inp, per) == (128, 100, 16384, 12800, 29184)
-    assert step.gates == 1 and T == step.steps == 1000 and '\\SequenceLength= 1{,}000$ therefore requires $1{,}000$ ordered state updates' in source
+    assert step.gates == 1 and T == step.steps == 1000
+    assert f'A {n(T)}-token input therefore requires {n(T)} ordered state updates.' in source
     assert state_bytes == H * int(step.bytes_per_value.to('byte').magnitude) == 512
 
     # Per-state ledgers. nodes: h_{t-1}, h_t, h_{t+1}; inputs: x_{t-1}, x_t, x_{t+1}.

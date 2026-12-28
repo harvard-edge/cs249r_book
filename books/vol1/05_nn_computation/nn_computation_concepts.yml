@@ -17,21 +17,21 @@ concept_map:
     - Depth and hierarchical feature reuse
     - End-to-end inference pipeline
   claims:
-    Network as linear maps and nonlinearities: A dense feed-forward network composes affine maps with nonlinear activations that prevent the stack
-      from collapsing into one affine map, and training adds loss evaluation, backpropagation, and parameter
-      updates to the forward pass used for inference.
-    Cost from layer shapes: Layer widths fix parameters, forward work (one multiply-accumulate, two FLOPs, per weight
-      per example), and retained activations before any code runs, so width costs quadratically, depth costs linearly
-      but adds sequential steps and saved activations.
-    Backprop over saved activations: Backpropagation applies the chain rule in reverse using saved or recomputed activations, so a dense
-      layer needs about three times its forward matrix work per training step when computing both weight
-      and input gradients.
-    Training holds four kinds of state: Larger training batches increase saved activation memory without changing storage for weights, gradients,
-      or optimizer state, and the inference budget of weights plus the largest adjacent buffer pair assumes
-      a sequential network with no later consumers.
-    Batching raises dense-layer intensity: A dense layer is a matrix-vector product at batch one and a matrix-matrix
-      product when batched, so batching reuses each weight across examples and raises arithmetic intensity (about
-      0.5 to 12 FLOP/byte from batch 1 to 32 for the running network), which can still sit on the bandwidth slope.
+    Network as linear maps and nonlinearities: Without a nonlinearity between layers, the weight matrices
+      multiply into one matrix and the biases combine into
+      one vector.
+    Cost from layer shapes: Doubling one dimension of a weight matrix doubles the arithmetic for that
+      product, while doubling both quadruples it.
+    Backprop over saved activations: Because the backward pass uses intermediate activations from the
+      forward pass, training must retain each required activation
+      until the backward pass uses it or recompute it when needed.
+    Training holds four kinds of state: The memory for weights, gradients, and Adam buffers grows with
+      the parameter count, while saved activations grow with batch size and peak memory depends on
+      which values coexist.
+    Batching raises dense-layer intensity: Batching turns a dense matrix-vector product into a
+      matrix-matrix product, increasing arithmetic intensity
+      when the machine can reuse each fetched weight across
+      examples.
     Activation functions: Sigmoid and tanh saturate and need an exponential datapath, ReLU passes gradient one on
       its positive branch at the cost of a comparator and can die, and softmax normalizes output scores.
     Loss and mini-batch descent: Cross-entropy against a one-hot label reduces to the negative log of the correct-class
@@ -40,9 +40,10 @@ concept_map:
     Numerical range: Saturating derivatives and initialization scale can cause vanishing or exploding gradients, and
       the numerical format matters because some accelerator modes flush subnormal gradients to zero and
       overflow can propagate Inf and NaN.
-    Reject-option thresholds: A classifier's scores become operational decisions only through a confidence threshold
-      that routes uncertain inputs to review, chosen on a risk-coverage curve by an expected-cost rule over review
-      and error costs.
+    Reject-option thresholds: A classifier can accept the highest-scoring class or use a confidence
+      threshold to route uncertain cases to review, with the threshold
+      chosen to minimize expected cost within the error, capacity, and
+      timing limits.
     Overfitting and regularization: Overfitting shows as training loss that keeps falling while validation performance
       stalls or worsens, and regularization controls it at small systems cost, since weight penalties need no
       persistent state, dropout costs a fresh random mask per activation only during training, and early stopping
@@ -143,24 +144,44 @@ concept_map:
     - Optimizer state
     - Quantization
   formulas:
-    - 'Neuron weighted sum: z = sum_i(x_i * w_ij) + b'
-    - 'Layer linear transform: Z^(l) = A^(l-1) W^(l) + b^(l)'
-    - 'Layer activation: A^(l) = f(Z^(l))'
-    - 'Softmax: softmax(z_i) = exp(z_i) / sum_j exp(z_j)'
-    - 'Cross-entropy: L(y_hat, y) = -sum_j y_j log(y_hat_j)'
-    - 'Batch loss: L_batch = (1 / B) * sum_i L(y_hat_i, y_i)'
-    - 'Weight gradient: dL / dW^(l) = A^(l-1)^T * dL / dZ^(l)'
-    - 'Chain rule gradient: dL / dA^(l) = dL / dA^(l+1) * dA^(l+1) / dA^(l)'
-    - 'Gradient descent: theta_new = theta_old - eta * grad_theta L'
-    - 'Batch gradient: grad_theta L_batch = (1 / B) * sum_i grad_theta L_i'
-    - 'Stable softmax: softmax(z_i) = exp(z_i - max(z)) / sum_j exp(z_j - max(z))'
-    - 'Training memory: weights + gradients + optimizer states + activations'
-    - 'Fully connected layer FLOPs: 2 * input_dim * output_dim * batch_size'
-    - z = \sum (x_i \cdot w_{ij})
-    - z = \sum (x_i \cdot w_{ij}) + b
-    - \sigma(x) = \frac{1}{1 + e^{-x}}
-    - \tanh(x) = \frac{e^x - e^{-x}}{e^x + e^{-x}}
-    - \text{ReLU}(x) = \max(0, x)
+    - \NeuronPreactivation_j = \sum_i (\LayerInputComponent_i \cdot \NeuronConnectionWeight) +
+      \NeuronBias_j
+    - \SigmoidFunction(\NeuronPreactivation) = \frac{1}{1 + e^{-\NeuronPreactivation}}
+    - \tanh(\NeuronPreactivation) = \frac{e^{\NeuronPreactivation}-
+      e^{-\NeuronPreactivation}}{e^{\NeuronPreactivation}+ e^{-\NeuronPreactivation}}
+    - \text{ReLU}(\NeuronPreactivation) = \max(0, \NeuronPreactivation) = \begin{cases}
+      \NeuronPreactivation& \text{if } \NeuronPreactivation> 0 \\ 0 & \text{if }
+      \NeuronPreactivation\leq 0 \end{cases}
+    - \text{softmax}(\NeuronPreactivation_i) = \frac{e^{\NeuronPreactivation_i}}{\sum_{j=1}^{\ClassCount}
+      e^{\NeuronPreactivation_j}}
+    - \PreactivationMatrix^{(\LayerIndex)} =
+      \ActivationMatrix^{(\LayerIndex-1)}\WeightMatrix^{(\LayerIndex)} +
+      \BiasVector^{(\LayerIndex)}
+    - \ActivationMatrix^{(\LayerIndex)} = \ActivationFunction(\PreactivationMatrix^{(\LayerIndex)})
+    - \Parameters = \sum_{\LayerIndex=1}^{\LayerCount} (\PreviousLayerWidth + 1)\,\CurrentLayerWidth,
+      \qquad \Operations = 2\sum_{\LayerIndex=1}^{\LayerCount}
+      \PreviousLayerWidth\,\CurrentLayerWidth, \qquad \ActivationMemory \propto \BatchSize
+      \sum_{\LayerIndex=0}^{\LayerCount} \CurrentLayerWidth
+    - \BatchLoss = \frac{1}{\BatchSize}\sum_{i=1}^{\BatchSize}\LossFunction(\PredictedOutput_i,
+      \LabelVector_i)
+    - \LossFunction(\PredictedOutput, \LabelVector) = -\log(\CorrectClassProbability)
+    - \text{softmax}(\NeuronPreactivation_i) = \frac{\exp\big(\NeuronPreactivation_i -
+      \max(\PreactivationVector)\big)}{\sum_j \exp\big(\NeuronPreactivation_j -
+      \max(\PreactivationVector)\big)}
+    - \UpdatedModelParameters= \CurrentModelParameters- \LearningRate
+      \nabla_{\ModelParameters}\LossFunction
+    - \nabla_{\ModelParameters}\BatchLoss =
+      \frac{1}{\BatchSize}\sum_{i=1}^{\BatchSize}\nabla_{\ModelParameters}\LossFunction_i
+    - \frac{\partial \LossFunction}{\partial \ActivationMatrix^{(\LayerIndex)}} = \frac{\partial
+      \LossFunction}{\partial \ActivationMatrix^{(\LayerIndex+1)}} \frac{\partial
+      \ActivationMatrix^{(\LayerIndex+1)}}{\partial \ActivationMatrix^{(\LayerIndex)}}
+    - \frac{\partial \LossFunction}{\partial \WeightMatrix^{(\LayerIndex)}} =
+      {\ActivationMatrix^{(\LayerIndex-1)}}^T \frac{\partial \LossFunction}{\partial
+      \PreactivationMatrix^{(\LayerIndex)}}
+    - \text{Training Memory} \approx \text{Model Weights} + \text{Gradients} + \text{Optimizer States} +
+      \text{Activations}
+    - \ManualReviewFraction(\ResponseThreshold)\,\ManualReviewCost +
+      \MisclassifiedFraction(\ResponseThreshold)\,\ErroneousPredictionCost
   methodologies:
     - MNIST workload sizing
     - Mini-batch stochastic gradient descent
@@ -195,14 +216,12 @@ concept_map:
       evidence:
       - chapter: 05_nn_computation
         concept: Network as linear maps and nonlinearities
-        quote: A dense feed-forward network composes affine maps with nonlinear activations that prevent the
-          stack from collapsing into one affine map, and training adds loss evaluation, backpropagation,
-          and parameter updates to the forward pass used for inference.
+        quote: Without a nonlinearity between layers, the weight matrices multiply into one matrix and the
+          biases combine into one vector
       - chapter: 05_nn_computation
         concept: Cost from layer shapes
-        quote: Layer widths fix parameters, forward work (one multiply-accumulate, two FLOPs, per weight per
-          example), and retained activations before any code runs, so width costs quadratically, depth costs
-          linearly but adds sequential steps and saved activations.
+        quote: Doubling one dimension of a weight matrix doubles the arithmetic for that product,
+          while doubling both quadruples it.
     - source: Backprop over saved activations
       predicate: requires saved state counted by
       target:
@@ -215,14 +234,11 @@ concept_map:
       evidence:
       - chapter: 05_nn_computation
         concept: Backprop over saved activations
-        quote: Backpropagation applies the chain rule in reverse using saved or recomputed activations, so
-          a dense layer needs about three times its forward matrix work per training step when computing
-          both weight and input gradients.
+        quote: training must retain each required activation until the backward pass uses it or recompute
+          it when needed.
       - chapter: 05_nn_computation
         concept: Training holds four kinds of state
-        quote: Larger training batches increase saved activation memory without changing storage for weights,
-          gradients, or optimizer state, and the inference budget of weights plus the largest adjacent
-          buffer pair assumes a sequential network with no later consumers.
+        quote: The memory for weights, gradients, and Adam buffers grows with the parameter count
     - source: Cost from layer shapes
       predicate: sets the operation count in
       target:
@@ -234,16 +250,12 @@ concept_map:
       evidence:
       - chapter: 05_nn_computation
         concept: Cost from layer shapes
-        quote: Layer widths fix parameters, forward work (one multiply-accumulate, two FLOPs, per weight per
-          example), and retained activations before any code runs, so width costs quadratically, depth costs
-          linearly but adds sequential steps and saved activations.
+        quote: Doubling one dimension of a weight matrix doubles the arithmetic for that product,
+          while doubling both quadruples it.
       - chapter: 01_introduction
         concept: Iron law of ML systems
-        quote: Across Data, Algorithm, and Machine, execution time factors as samples per task times FLOPs per
-          sample times seconds per FLOP (where the first two multiply to total operations O), and unpacks on
-          hardware into bytes moved over bandwidth plus operations over peak rate times utilization plus fixed
-          overhead, with ideal overlap giving the larger of the first two plus overhead, so a faster component
-          helps only through the share of time it changes.
+        quote: the longer of the two times plus that overhead sets a lower bound on the pipelined
+          execution time
     - source: Training holds four kinds of state
       predicate: sets memory feasibility for
       target:
@@ -255,15 +267,10 @@ concept_map:
       evidence:
       - chapter: 05_nn_computation
         concept: Training holds four kinds of state
-        quote: Larger training batches increase saved activation memory without changing storage for weights,
-          gradients, or optimizer state, and the inference budget of weights plus the largest adjacent
-          buffer pair assumes a sequential network with no later consumers.
+        quote: The memory for weights, gradients, and Adam buffers grows with the parameter count
       - chapter: 08_training
         concept: Training-time law
-        quote: In the macroscopic D·A·M product form of the iron law, training work is about 6PD FLOPs (D tokens
-          times 6P FLOPs per token) and run time is that work over peak rate times utilization, so every point
-          of utilization recovered at constant power removes time, energy, and dollars in the same proportion,
-          while memory sits outside the law as a feasibility constraint.
+        quote: the work and the sustained rate determine the time
 
   learner_graph:
     schema_version: 1
@@ -317,8 +324,10 @@ concept_map:
       conditions: The saved set depends on the differentiation rules and recomputation policy.
       status: draft
       evidence:
-        section: sec-neural-computation-depth-matters-power-hierarchical-representations-f83c
-        quote: "Training also brings systems constraints of its own, because it adds backward computation, saved activations, gradients, and optimizer state."
+        section: sec-neural-computation-supervised-learning-labeled-examples-5e6d
+        quote: Because the backward pass uses intermediate activations from the forward pass, training
+          must retain each required activation until the backward pass uses it or recompute
+          it when needed.
     - id: vol1.field.relation-13
       source: vol1.training.batch
       predicate: increases reuse in
@@ -327,7 +336,6 @@ concept_map:
       conditions: The benefit depends on shapes and whether reuse changes the limiting resource.
       status: draft
       evidence:
-        section: sec-neural-computation-depth-matters-power-hierarchical-representations-f83c
-        quote: Batch size then becomes a joint statistical and hardware choice, because it changes gradient
-          noise
+        section: sec-neural-computation-supervised-learning-labeled-examples-5e6d
+        quote: '**Significance**: The batch size $\BatchSize$ is the training loop''s main systems knob.'
     maps: []

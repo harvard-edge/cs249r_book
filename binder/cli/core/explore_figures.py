@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Optional
 
 ENROLLMENT = re.compile(r'\s+data-explore(?:-key)?="[^"]*"')
+_CONTRACT_OPEN = re.compile(r"<!-- # (?:CHAPTER|SECTION) CONTRACT[ \t]*\n")
 _SVG_REF = re.compile(
     r'!\[[^\]]*\]\(([^)\s]+\.svg)(?:\s+"[^"]*")?\)|<img\b[^>]*\bsrc=(["\'])([^"\']+\.svg)\2'
 )
@@ -52,6 +53,36 @@ def structural_svg(data: bytes) -> str:
 def normalized_source(text: str) -> str:
     """Return a chapter's text without the attributes that enroll its figures."""
     return ENROLLMENT.sub("", text)
+
+
+def without_contracts(text: str) -> str:
+    """Return a chapter's text without its contract blocks and the blank line after each.
+
+    ``figure-explore.lua`` and ``reviewed_figure_assets.lua`` do the same on the website.
+    """
+    kept: list[str] = []
+    inside = after = False
+    for line in re.findall(r"[^\n]*\n|[^\n]+", text):
+        if inside:
+            inside = line.strip() != "-->"
+            after = not inside
+        elif _CONTRACT_OPEN.fullmatch(line):
+            inside = True
+        elif not (after and not line.strip()):
+            kept.append(line)
+            after = False
+        else:
+            after = False
+    return "".join(kept)
+
+
+def reviewed_source(text: str) -> str:
+    """Return the part of a chapter that a player was reviewed against.
+
+    It leaves out the outline in the contract blocks. No figure draws on the outline, so a
+    change to it does not ask for another review.
+    """
+    return without_contracts(normalized_source(text))
 
 
 def figure_match(text: str, figure: str) -> re.Match[str]:

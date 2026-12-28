@@ -1,6 +1,6 @@
 """Four CPU ranks save one sharded checkpoint with PyTorch Distributed
 Checkpoint (DCP); rank 0 then lists the files and reads the manifest.
-Run: python3 dcp_trace2.py OUTDIR   (tested with torch 2.8, gloo backend)"""
+Run: python3 dcp_trace.py OUTDIR   (tested with torch 2.11, gloo backend)"""
 import os, sys
 import torch, torch.distributed as dist, torch.multiprocessing as mp
 import torch.distributed.checkpoint as dcp
@@ -19,8 +19,11 @@ def run(rank, world, out):
     dcp.save(state, checkpoint_id=path)
     dist.barrier()
     if rank == 0:
-        for name in sorted(os.listdir(path)):
-            print(f"{os.path.getsize(os.path.join(path, name)):>12,d}  {name}")
+        stats = sorted((os.stat(os.path.join(path, n)), n) for n in os.listdir(path) if not n.endswith('.tmp'))
+        first = min(s.st_mtime_ns for s, _ in stats)
+        print("bytes, last modified (ms after the first file), name")
+        for s, name in sorted(stats, key=lambda x: x[0].st_mtime_ns):
+            print(f"{s.st_size:>12,d}  {(s.st_mtime_ns - first) / 1e6:7.2f}  {name}")
         md = dcp.FileSystemReader(path).read_metadata()
         for fqn, item in md.state_dict_metadata.items():
             print(fqn, type(item).__name__, tuple(item.size), len(item.chunks), "chunks")

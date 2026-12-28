@@ -35,7 +35,7 @@ plt = sp.plt
 def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=None, size=sp.SIZE, note=None, xticks=None, fs=13, tick_fs=None, gap_pt=0):
     """Horizontal bars with direct value labels and vertical reference lines.
 
-    rows: (label, value, color, value_text[, "in"]); a value may be a
+    rows: (label, value, color, value_text[, "in" or "left"]); a value may be a
     (low, high) pair, drawn as a range bar.
     lines: (x, text, color, text_y[, visible]); hidden lines keep their
     label in the layout (alpha 0) so the figure size does not change.
@@ -54,6 +54,8 @@ def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=No
         ax.annotate(label, (0, y), xytext=(-2 - gap_pt, 0), xycoords=ax.get_yaxis_transform(), textcoords='offset points', ha='right', va='center', fontsize=fs, color=C['text'], fontweight='bold')
         if inside:
             ax.text(hi / 1.25 if log_x else hi * 0.97, y, txt, va='center', ha='right', fontsize=fs, color='white', fontweight='bold', alpha=1.0 if shown else 0.0)
+        elif len(r) > 4 and r[4] == 'left':
+            ax.annotate(txt, (lo, y), xytext=(-5, 0), textcoords='offset points', ha='right', va='center', fontsize=fs, color=C[ck], fontweight='bold', alpha=1.0 if shown else 0.0)
         else:
             ax.annotate(txt, (hi * 1.18 if log_x else hi + (xlim[1] if xlim else hi) * 0.015, y), xytext=(gap_pt, 0), textcoords='offset points', va='center', fontsize=fs, color=C[ck], fontweight='bold', alpha=1.0 if shown else 0.0)
     for ln in lines:
@@ -116,7 +118,7 @@ bars_lines(out / 'latency_ladder.svg', [('DRAM', 100.0 * 1e-06, 'memory', '100 n
 bars_lines(out / 'tier_bandwidth.svg', [('Memory cache', (20000, 50000), 'memory', '20–50 GB/s'), ('Local NVMe', (5000.0, 7000.0), 'memory', '5–7 GB/s'), ('Object store', (100, 500), 'danger', f'{0.1:.1f}–0.5 GB/s'), ('Archive', (10, 50), 'danger', '10–50 MB/s')], xlim=(5, 3000000.0), size=(1.7, 1.6), xlabel='Bandwidth (MB/s, log)', fs=12, tick_fs=12, gap_pt=3, xticks=[(10, '10'), (10000.0, '10,000')])
 bars_lines(out / 'appetite.svg', [('Arithmetic ceiling', 12682, 'compute', '12,682 img/s'), ('Sustained (assumed)', 3200.0, 'compute', '3,200 img/s  (25%)'), ('Measured (NVIDIA)', 2470.0, 'neutral', '2,470 img/s  (19%)')], log_x=False, xlim=(0, 19000), size=(5.6, 1.75), xlabel='Images per second')
 steps('decoded_bytes', [('JPEG, 150 KB', 480.0, 'compute', '480 MB/s  (48% lost)'), ('Decoded FP32, 602 KB', 1926.7584, 'danger', '1.9 GB/s  (87% lost)')], lines=[(250, 'Supply: 250 MB/s', 'neutral', 1.07)], log_x=False, xlim=(0, 3000), size=(6.4, 1.3), fs=15, tick_fs=14, xlabel='Storage bandwidth needed at 3,200 img/s (MB/s)')
-supply_rows = [('Needed: one A100, today', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', 5000.0, 'memory', '5–7 GB/s', 'in'), ('Needed: one A100, peak', 1902.3, 'danger', '1.9 GB/s'), ('Needed: eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
+supply_rows = [('Needed: one A100, today', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', (5000.0, 7000.0), 'memory', '5–7 GB/s', 'left'), ('Needed: one A100, peak', 1902.3, 'danger', '1.9 GB/s'), ('Needed: eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
 for k in (1, 2, 3):
     bars_lines(out / f'storage_supply_step{k}.svg', supply_rows, step=4 + k, lines=[(15414.0672, 'eight A100s,\ndecoded: 15.4 GB/s', 'danger', 1.06, k == 3)], xlim=(30, 100000.0), size=(5.8, 3.0), xlabel='Sequential read bandwidth (MB/s, log scale)', xticks=[(100, '100'), (1000, '1,000'), (10000, '10,000')])
 

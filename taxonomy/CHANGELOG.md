@@ -6,6 +6,9 @@ Versions follow `MAJOR.MINOR-draft` (`status: editorial-draft`) until the first 
 
 ## 0.4-draft (December 27, 2026)
 
+- Data leakage includes using the same test results to select a model or pipeline and to judge that choice. The subject on leakage and training-serving skew now includes the independence of the test.
+- Training-serving skew includes mismatches in fitted state. Concept drift concerns the distribution of outcomes for a given input after accounting for changes in label frequencies.
+- The dense transformer training estimate assumes that learned matrix products dominate the work. It counts each presentation of a token.
 - The definition of an in-doubt action now covers a crash that leaves the worker unsure whether the request was sent. In the Volume III recovery example, the same durable intent can survive a crash just before or just after dispatch. The model review checked the definition against the existing relationships.
 
 ## 0.4-draft (December 16, 2026)

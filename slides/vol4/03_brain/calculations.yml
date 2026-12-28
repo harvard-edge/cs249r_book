@@ -1,0 +1,114 @@
+# The worked calculations in this lecture's notes. How it works: slides/README.md, "Where the Numbers Come From".
+chapter: books/vol4/03_brain/03_brain.qmd
+calculations:
+  - id: kv-history
+    values:
+      vectors: {given: 2, source: "03_brain.qmd, eq-brain-kv-cache, one key and one value per layer"}
+      layers: Scenarios.ThreeViewVlaTokens.model.layers
+      width: Scenarios.ThreeViewVlaTokens.model.hidden_dim
+      size: Scenarios.ThreeViewVlaTokens.element_bytes.m_as("B")
+      per_token: vectors * layers * width * size
+      tokens: Scenarios.ThreeViewVlaTokens.context_tokens
+      rate: Scenarios.ThreeViewKvHistory.history_rate.m_as("Hz")
+      seconds: Scenarios.ThreeViewKvHistory.history_window.m_as("s")
+      history: per_token * tokens * rate * seconds / 1e9
+    lines:
+      - '\text{bytes per token} = <vectors> \times <layers> \times <width:,> \times <size>\ \text{B} = <per_token:,>\ \text{B}'
+      - '\text{history} = <per_token:,> \times <tokens> \times <rate> \times <seconds>\ \text{B} \approx <history:.1f>\ \text{GB}'
+  - id: weight-intensity
+    values:
+      ops: IntentModelLatency.flops_per_mac
+      size: Scenarios.IntentModelEvaluationFp16.weight_bytes_per_param.m_as("B/param")
+      decode: {given: 1, source: "03_brain.tex, Prefill reuses each weight, one token per decode pass at batch one"}
+      prefill: IntentModelLatency.RM.intent_input_tokens
+      ridge: IntentModelLatency.fp16.ridge_intensity.m_as("flop/B")
+      low: ops * decode / size
+      high: ops * prefill / size
+    lines:
+      - '\text{intensity} = \text{operations per use} \times \text{uses per weight} / \text{bytes per weight}'
+      - '\text{decode: } <ops> \times <decode> / (<size>\ \text{B}) = <low>\ \text{FLOP/B} < <ridge:.1f>\ \text{FLOP/B}'
+      - '\text{prefill: } <ops> \times <prefill> / (<size>\ \text{B}) = <high>\ \text{FLOP/B} > <ridge:.1f>\ \text{FLOP/B}'
+  - id: fp16-answer
+    values:
+      work: IntentModelLatency.fp16.prefill_flops.m_as("flop")
+      rate: IntentModelLatency.fp16.achieved_rate.m_as("TFLOPs/s")
+      prefill: IntentModelLatency.fp16.t_prefill_compute.m_as("ms")
+      sweep: IntentModelLatency.fp16.t_weight_sweep.m_as("ms")
+      outputs: IntentModelLatency.d_action
+      total: max(prefill, sweep) + (outputs - 1) * sweep
+    lines:
+      - '\text{prefill compute} = <work:.12e>\ \text{FLOP} / (<rate>\ \text{TFLOP/s}) \approx <prefill:.3f>\ \text{ms}'
+      - '\text{answer} = [\max(<prefill:.3f>, <sweep:.3f>) + (<outputs> - 1) \times <sweep:.3f>]\ \text{ms} \approx <total:.0f>\ \text{ms}'
+  - id: token-limit
+    values:
+      tokens: IntentModelLatency.int4.prefill_tokens
+      prefill: IntentModelLatency.int4.t_prefill.m_as("ms")
+      decode: IntentModelLatency.int4.t_decode.m_as("ms")
+      period: Scenarios.IntentModelFiveHertz.period.m_as("ms")
+      limit: math.floor(tokens * (period - decode) / prefill)
+    lines:
+      - '\text{token limit} = \lfloor \text{original tokens} \times \text{time left} / \text{original prefill time} \rfloor'
+      - '\lfloor <tokens> \times (<period> - <decode:.3f>) / <prefill:.3f> \rfloor = <limit>\ \text{tokens}'
+  - id: flow-expert
+    values:
+      prefill: DecoderFamilies.t_prefill.m_as("ms")
+      steps: DecoderFamilies.expert_steps
+      weights: DecoderFamilies.r.expert_weights.m_as("MB")
+      cache: DecoderFamilies.prefix_kv.m_as("MB")
+      bandwidth: IntentModelLatency.int4.sustained_bandwidth.m_as("MB/ms")
+      transfer: DecoderFamilies.t_step_bw.m_as("ms")
+      compute: DecoderFamilies.t_step_compute.m_as("ms")
+      total: DecoderFamilies.t_expert.m_as("ms")
+      period: ChunkSchedule.t_replan.m_as("ms")
+    lines:
+      - '\text{transfer} = (<weights> + <cache:.3f>)\ \text{MB} / (<bandwidth:.1f>\ \text{MB/ms}) \approx <transfer:.3f>\ \text{ms}'
+      - '\text{flow} = [<prefill:.3f> + <steps> \times \max(<compute:.3f>, <transfer:.3f>)]\ \text{ms} \approx <total:.0f>\ \text{ms} > <period>\ \text{ms}'
+  - id: weight-traffic
+    values:
+      traffic: Scenarios.WarehouseProposerTraffic.result
+      sweeps: traffic.sweeps_per_evaluation
+      intent: traffic.intent_weights_deployed.m_as("GB")
+      chunk: traffic.chunk_weights.m_as("GB")
+      intent_rate: TwoSpeedRates.f_intent.m_as("Hz")
+      chunk_rate: TwoSpeedRates.f_chunk.m_as("Hz")
+      passes: {given: 1, source: "03_brain.tex, A small second model renews the motion every 50 ms, one chunk sweep per renewal"}
+      bandwidth: traffic.sustained_bandwidth.m_as("GB/s")
+      total: sweeps * intent * intent_rate + passes * chunk * chunk_rate
+      share: total / bandwidth * 100
+    lines:
+      - '\text{traffic per model} = \text{sweeps per answer} \times \text{size} \times \text{rate}'
+      - '(<sweeps> \times <intent> \times <intent_rate> + <passes> \times <chunk> \times <chunk_rate>)\ \text{GB/s} = <total:.1f>\ \text{GB/s}'
+      - '\text{share} = <total:.1f> / <bandwidth:.1f> \approx <share:.0f>\%'
+  - id: slip-drift
+    values:
+      acceleration: ConveyorChunkSizing.a_slip.m_as("m/s**2")
+      replacement: ConveyorChunkSizing.open_loop.m_as("s")
+      span: ConveyorChunkSizing.chunk_span.m_as("s")
+      early: ConveyorChunkSizing.drift_open_loop.m_as("mm")
+      late: ConveyorChunkSizing.drift_full.m_as("mm")
+    lines:
+      - '\text{drift} = \text{slip acceleration} \times \text{age}^{2} / 2'
+      - '\text{replacement: } <acceleration:.2f>\ \text{m} / \text{s}^{2} \times (<replacement:.3f>\ \text{s})^{2} / 2 = <early:.3f>\ \text{mm}'
+      - '\text{chunk end: } <acceleration:.2f>\ \text{m} / \text{s}^{2} \times (<span:.3f>\ \text{s})^{2} / 2 = <late>\ \text{mm}'
+  - id: chunk-supply
+    values:
+      period: ChunkSchedule.t_replan.m_as("ms")
+      inference: ChunkSchedule.t_infer.m_as("ms")
+      step: ChunkSchedule.step.m_as("ms")
+      intervals: ConveyorChunkSizing.h_min
+      points: ConveyorChunkSizing.min_points
+    lines:
+      - '\text{intervals} = \lceil (\text{renewal period} + \text{inference time}) / \text{spacing} \rceil'
+      - '\lceil (<period> + <inference>) / <step> \rceil = <intervals>\ \text{intervals} \qquad \text{waypoints: } <intervals> + 1 = <points>'
+  - id: arrived-overlap
+    values:
+      inference: ChunkSchedule.t_infer.m_as("ms")
+      step: ChunkSchedule.step.m_as("ms")
+      period: ChunkSchedule.t_replan.m_as("ms")
+      horizon: ChunkSchedule.horizon
+      elapsed: ChunkSchedule.n_frozen
+      stride: ChunkSchedule.n_per_renewal
+      overlap: ChunkSchedule.n_overlap_arrived
+    lines:
+      - '\text{elapsed: } \lceil <inference> / <step> \rceil = <elapsed> \qquad \text{stride: } <period> / <step> = <stride>'
+      - '\text{overlap} = \text{usable entries} / \text{stride} = (<horizon> - <elapsed>) / <stride> = <overlap>'

@@ -114,6 +114,8 @@ class Workload(BaseModel):
     architecture: str
     metadata: Metadata = Field(default_factory=Metadata)
     parameters: Optional[Quantity] = None
+    # Exact count when the published size class in parameters is rounded.
+    exact_parameters: Optional[Quantity] = None
     model_size: Optional[Quantity] = None
     embedding_entries: Optional[Quantity] = None
     # Per-token (LMs) / per-sequence (encoders) / per-input (vision) — see
@@ -127,10 +129,20 @@ class Workload(BaseModel):
     # Calendar year of first publication or release for growth trends.
     release_year: Optional[int] = None
 
-    @field_validator("parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
+    @field_validator("parameters", "exact_parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
     @classmethod
     def _validate_count_fields(cls, v, info):
         return require_unit_family(v, ureg.count, info.field_name, "count")
+
+    @field_validator("exact_parameters")
+    @classmethod
+    def _validate_exact_parameters(cls, value):
+        if value is not None:
+            count = value.m_as("param")
+            validate_positive(count, "exact_parameters")
+            if count != int(count):
+                raise ValueError("exact_parameters must be a whole number of parameters")
+        return value
 
     @field_validator("model_size", "training_dataset_size", mode="after")
     @classmethod
@@ -467,8 +479,9 @@ class TransformerWorkload(Workload):
     inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
     # Architecture facts from the model card / paper.
     # ``context_length`` is the pre-training / supported context window in
-    # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
-    # because not every source states them.
+    # tokens; ``vocab_size`` counts token embedding rows, padding included, so
+    # it can exceed the tokenizer's token count. Both are optional because
+    # not every source states them.
     context_length: Optional[int] = None
     vocab_size: Optional[int] = None
     # Reported training emissions (mass of CO2e, e.g. metric tonnes).
@@ -1719,9 +1732,20 @@ class EmbodiedWorkload(Workload):
     action_chunk_horizon: Optional[int] = None
     action_dim: Optional[int] = None
     observation_horizon: Optional[int] = 1
+    # Rate at which the policy outputs motor actions, as its developers report it.
+    # This is not the rate of model evaluations: one evaluation can emit a chunk.
+    action_rate: Optional[Quantity] = None
     inference_flops: Optional[Quantity] = None
     layers: Optional[int] = None
     hidden_dim: Optional[int] = None
+
+    @field_validator("action_rate", mode="after")
+    @classmethod
+    def _validate_action_rate(cls, v):
+        if v is None:
+            return v
+        validate_positive(v, "action_rate")
+        return require_dimensionality(v, ureg.hertz, "action_rate")
 
     def lower(self, precision: Quantity | str = BYTES_FP16) -> ComputationGraph:
         """Lower one declared embodied-policy evaluation.

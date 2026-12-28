@@ -13,7 +13,7 @@ Run from this folder: python3 make_figs.py
 from mlsysim.core.series_loader import load_series
 import mlsysim
 import datetime as dt
-_NUMS = {'gpus': 16384.0, 'tdp_w': 700.0, 'card_gpuh_m': 30.84, 'card_lb_t': 8930.0, 'card_mb_t': 0.0, 'p_acc_mw': 11.47, 'p_it_mw': 15.77, 'p_fac_mw': 17.66, 'p_fac_mw1': 17.7, 'it_ratio': 1.375, 'it_ratio2': 1.38, 'pue_run': 1.12, 'run_hours': 1882.0, 'run_days': 78.0, 'e_acc_mwh': 21588.0, 'e_it_mwh': 29684.0, 'e_fac_mwh': 33246.0, 'e_acc_gwh': 21.6, 'e_it_gwh': 29.7, 'e_fac_gwh': 33.2, 'g_norway': 10.0, 'co2_norway': 332.0, 'g_quebec': 20.0, 'co2_quebec': 665.0, 'g_france': 50.0, 'co2_france': 1662.0, 'g_eu': 270.0, 'co2_eu': 8976.0, 'g_germany': 385.0, 'co2_germany': 12800.0, 'g_us': 429.0, 'co2_us': 14262.0, 'g_china': 555.0, 'co2_china': 18451.0, 'g_india': 720.0, 'co2_india': 23937.0, 'g_poland': 820.0, 'co2_poland': 27261.0, 'region_spread': 82.0, 'card_implied_g': 414.0, 'fac_over_card': 1.6, 'emb_kg': 164.0, 'hgx_kg': 1312.0, 'emb_made_t': 2687.0, 'emb_alloc_t': 192.0, 'life_h': 26280.0, 'life_y': 3.0, 'emb_share_us': 1.3, 'emb_share_qc': 22.0, 'water_lo_ml': 34.0, 'water_hi_ml': 53.0, 'wue_google': 1.15, 'wue_evap': 1.8, 'lh_gpus': 25000.0, 'lh_mw': 17.5, 'rack_gpus': 32.0, 'rack_gpu_kw': 22.4, 'rack_host_kw': 3.2, 'rack_nvs_kw': 1.6, 'rack_ib_kw': 0.8, 'rack_conv_kw': 2.8, 'rack_support_kw': 8.4, 'rack_it_kw': 30.8, 'rack_cool_kw': 2.7, 'rack_total_kw': 33.5, 'rack_pue': 1.09, 'rack_total_ratio': 1.5, 'rack_total_ratio1': 1.5, 'rack_gpu_share': 67.0, 'feed_gpus': 14000.0, 'feed_acc_mw': 9.8, 'feed_it_mw': 13.5, 'substation_months': 24.0, 'gpu_lead_months': 6.0, 'cluster10k_gpus': 10000.0, 'cap_req_mw': 120.0, 'cap_feed_mw': 80.0, 'cap_pct': 67.0, 'cap_days': 4.5, 'cap_plan_days': 3.0, 'pue_it_mw': 2.0, 'pue_legacy': 1.58, 'pue_survey': 1.55, 'pue_soa': 1.1, 'pue_google': 1.09, 'pue_fac_legacy': 3.16, 'pue_fac_survey': 3.1, 'pue_fac_soa': 2.2, 'pue_fac_google': 2.18, 'pue_saved_mw': 0.96, 'hours_year': 8760.0, 'pue_saved_mwh': 8409.6, 'pue_saved_mwh0': 8410.0, 'pue_saved_usd': 588672.0, 'price_mwh': 70.0, 'rb_min_lo': 30.0, 'rb_min_hi': 60.0, 'rb_mwh_lo': 3.5, 'rb_mwh_hi': 7.0, 'prompt_narrow_wh': 0.1, 'prompt_full_wh': 0.24, 'prompt_accel_wh': 0.14, 'prompt_accel_x_wh': 0.1, 'prompt_host_wh': 0.06, 'prompt_host_x_wh': 0.04, 'prompt_idle_wh': 0.02, 'prompt_idle_x_wh': 0.02, 'prompt_ovh_wh': 0.02, 'prompt_ovh_x_wh': 0.01, 'prompt_ratio': 2.4, 'prompt_accel_pct': 58.0, 'lb_g': 345.0, 'mb_g': 94.0, 'lb_mb_ratio': 3.7, 'prompt_water_ml': 0.26, 'prompt_cut': 33.0, 'dram_pj': 160.0, 'flop_pj': 10.0, 'operand_bytes': 4.0, 'operand_pj': 640.0, 'operand_ratio': 64.0, 'crossover_fpb': 16.0, 'fp16_bytes': 2.0, 'decode_fpb': 1.0, 'move_pj': 320.0, 'compute_pj': 20.0, 'move_pct': 94.0, 'ib_pj_bit': 35.0, 'sync_j': 196.0, 'tpu3_tdp': 450.0, 'tpu3_meas_lo': 245.0, 'tpu3_meas_hi': 310.0, 'tpu3_lo_pct': 54.0, 'tpu3_hi_pct': 69.0, 'site_it_mw': 10.0, 'site_a_pue': 1.08, 'site_b_pue': 1.35, 'site_a_g': 450.0, 'site_b_g': 50.0, 'site_a_t': 4.86, 'site_b_t': 0.675, 'site_ratio': 7.2, 'gshard_t': 4.3, 'gshard_act_pct': 0.25, 't5_t': 46.7, 't5_params_b': 11.0, 'gpt3_t': 552.1, 'v6e_emb_kg': 692.0, 'v6e_lb_kg': 5759.0, 'v6e_mb_kg': 2141.0, 'v6e_years': 6.0, 'v6e_lb_pct': 11.0, 'v6e_mb_pct': 24.0, 'bloom_g': 57.0, 'bloom_emb_t': 11.2, 'bloom_total_t': 50.5, 'bloom_emb_pct': 22.2, 'saved_kw': 0.35, 'hours_day': 24.0, 'saved_kwh_day': 8.4, 'avoid_us_kg': 3.6, 'avoid_qc_kg': 0.168, 'pay_us_weeks': 6.5, 'pay_qc_years': 2.7, 'life_long_y': 5.0, 'life_cut_pct': 40.0, 'bloom_final_t': 24.69, 'bloom_project_t': 66.29, 'bloom_final_pct': 37.0, 'bloom_project_mult': 2.7, 'bloom_models_t': 35.8, 'sweep_n': 50.0, 'sweep_pct': 10.0, 'sweep_runs': 5.0, 'prompts_b': 1.0, 'serve_mwh_day': 240.0, 'serve_cross_day': 139.0, 'lab_cross_days': 1.3, 'radio_lo_pj': 100000.0, 'radio_hi_pj': 500000.0, 'fp32_pj': 3.7, 'int32_add_pj': 0.1, 'radio_x_lo': 27027.0, 'radio_x_hi': 135135.0, 'radio_x_floor': 27000.0, 'wake_vad_uw': 10.0, 'wake_stage_uw': 100.0, 'wake_full_mw': 10.0, 'wake_full_ms': 50.0, 'wake_avg_uw': 15.5, 'wake_x': 645.0, 'cas_edge_mj': 0.5, 'cas_esc': 0.1, 'cas_esc_pct': 10.0, 'cas_tx_mj': 10.0, 'cas_cloud_mj': 50.0, 'cas_mean_mj': 6.5, 'cas_only_mj': 60.0, 'cas_save_pct': 89.0, 'geo_mwh': 10000.0, 'geo_cut_pct': 15.0, 'geo_pl_t': 8200.0, 'geo_pl_cut_t': 6970.0, 'geo_qc_t': 200.0, 'geo_ratio': 41.0, 'carbon_price': 100.0, 'priced_tco_musd': 25.3, 'priced_gap_musd': 0.5, 'eu_min_pct': 20.0, 'eu_max_pct': 38.0, 'eu_hi_pct': 36.0, 'eu_lo_pct': 23.0, 'eu_ratio': 1.57, 'wind_min_gw': 27.0, 'wind_max_gw': 111.0, 'water_10mw': 10.0, 'water_10mw_ml': 158.0, 'latent_kj': 2260.0, 'jev_unit_pct': 50.0, 'jev_unit': 0.5, 'jev_vol': 4.0, 'jev_vol_pct': 300.0, 'jev_net': 2.0, 'jev3_unit_x': 30.0, 'jev3_vol': 100.0, 'jev3_net': 3.3, 'kaplan_alpha': 0.05, 'kaplan_pct': 10.0, 'kaplan_x': 8.2, 'kaplan_x2': 68.0, 'us_2014_twh': 58.0, 'us_2024_twh': 192.0, 'us_2030_twh': 649.0, 'us_2030_lo': 521.0, 'us_2030_hi': 843.0, 'us_growth': 3.3, 'cso_2015_pct': 5.0, 'cso_2023_pct': 21.0, 'cso_2015_gwh': 1238.0, 'cso_2023_gwh': 6334.0, 'cso_growth': 5.1, 'pgd_passes': 8.0, 'pgd_attack': 7.0, 'pgd_update': 1.0}
+_NUMS = {'gpus': 16384.0, 'tdp_w': 700.0, 'card_gpuh_m': 30.84, 'card_lb_t': 8930.0, 'card_mb_t': 0.0, 'p_acc_mw': 11.47, 'p_it_mw': 20.89, 'p_fac_mw': 23.4, 'p_fac_mw1': 23.4, 'it_ratio': 1.821, 'it_ratio2': 1.82, 'pue_run': 1.12, 'run_hours': 1882.0, 'run_days': 78.0, 'e_acc_mwh': 21588.0, 'e_it_mwh': 39321.0, 'e_fac_mwh': 44040.0, 'e_acc_gwh': 21.6, 'e_it_gwh': 39.3, 'e_fac_gwh': 44.0, 'g_norway': 10.0, 'co2_norway': 440.0, 'g_quebec': 20.0, 'co2_quebec': 881.0, 'g_france': 50.0, 'co2_france': 2202.0, 'g_eu': 270.0, 'co2_eu': 11891.0, 'g_germany': 385.0, 'co2_germany': 16955.0, 'g_us': 429.0, 'co2_us': 18893.0, 'g_china': 555.0, 'co2_china': 24442.0, 'g_india': 720.0, 'co2_india': 31708.0, 'g_poland': 820.0, 'co2_poland': 36112.0, 'region_spread': 82.0, 'card_implied_g': 414.0, 'fac_over_card': 2.12, 'emb_kg': 164.0, 'hgx_kg': 1312.0, 'emb_made_t': 2687.0, 'emb_alloc_t': 192.0, 'life_h': 26280.0, 'life_y': 3.0, 'emb_share_us': 1.0, 'emb_share_qc': 18.0, 'water_lo_ml': 45.0, 'water_hi_ml': 71.0, 'wue_google': 1.15, 'wue_evap': 1.8, 'lh_gpus': 25000.0, 'lh_mw': 17.5, 'rack_gpus': 32.0, 'rack_gpu_kw': 22.4, 'rack_host_kw': 9.6, 'rack_nvs_kw': 3.2, 'rack_ib_kw': 1.6, 'rack_conv_kw': 4.0, 'rack_support_kw': 18.4, 'rack_it_kw': 40.8, 'rack_cool_kw': 6.2, 'rack_total_kw': 47.0, 'rack_pue': 1.15, 'rack_total_ratio': 2.1, 'rack_total_ratio1': 2.1, 'rack_gpu_share': 48.0, 'feed_gpus': 14000.0, 'feed_acc_mw': 9.8, 'feed_it_mw': 17.9, 'substation_months': 24.0, 'gpu_lead_months': 6.0, 'cluster10k_gpus': 10000.0, 'cap_req_mw': 120.0, 'cap_feed_mw': 80.0, 'cap_pct': 67.0, 'cap_days': 4.5, 'cap_plan_days': 3.0, 'pue_it_mw': 2.0, 'pue_legacy': 1.58, 'pue_survey': 1.55, 'pue_soa': 1.1, 'pue_google': 1.09, 'pue_fac_legacy': 3.16, 'pue_fac_survey': 3.1, 'pue_fac_soa': 2.2, 'pue_fac_google': 2.18, 'pue_saved_mw': 0.96, 'hours_year': 8760.0, 'pue_saved_mwh': 8409.6, 'pue_saved_mwh0': 8410.0, 'pue_saved_usd': 588672.0, 'price_mwh': 70.0, 'rb_min_lo': 30.0, 'rb_min_hi': 60.0, 'rb_mwh_lo': 3.5, 'rb_mwh_hi': 7.0, 'prompt_narrow_wh': 0.1, 'prompt_full_wh': 0.24, 'prompt_accel_wh': 0.14, 'prompt_accel_x_wh': 0.1, 'prompt_host_wh': 0.06, 'prompt_host_x_wh': 0.04, 'prompt_idle_wh': 0.02, 'prompt_idle_x_wh': 0.02, 'prompt_ovh_wh': 0.02, 'prompt_ovh_x_wh': 0.01, 'prompt_ratio': 2.4, 'prompt_accel_pct': 58.0, 'lb_g': 345.0, 'mb_g': 94.0, 'lb_mb_ratio': 3.7, 'prompt_water_ml': 0.26, 'prompt_cut': 33.0, 'dram_pj': 160.0, 'flop_pj': 10.0, 'operand_bytes': 4.0, 'operand_pj': 640.0, 'operand_ratio': 64.0, 'crossover_fpb': 16.0, 'fp16_bytes': 2.0, 'decode_fpb': 1.0, 'move_pj': 320.0, 'compute_pj': 20.0, 'move_pct': 94.0, 'ib_pj_bit': 35.0, 'sync_j': 196.0, 'tpu3_tdp': 450.0, 'tpu3_meas_lo': 245.0, 'tpu3_meas_hi': 310.0, 'tpu3_lo_pct': 54.0, 'tpu3_hi_pct': 69.0, 'site_it_mw': 10.0, 'site_a_pue': 1.08, 'site_b_pue': 1.35, 'site_a_g': 450.0, 'site_b_g': 50.0, 'site_a_t': 4.86, 'site_b_t': 0.675, 'site_ratio': 7.2, 'gshard_t': 4.3, 'gshard_act_pct': 0.25, 't5_t': 46.7, 't5_params_b': 11.0, 'gpt3_t': 552.1, 'v6e_emb_kg': 692.0, 'v6e_lb_kg': 5759.0, 'v6e_mb_kg': 2141.0, 'v6e_years': 6.0, 'v6e_lb_pct': 11.0, 'v6e_mb_pct': 24.0, 'bloom_g': 57.0, 'bloom_emb_t': 11.2, 'bloom_total_t': 50.5, 'bloom_emb_pct': 22.2, 'saved_kw': 0.35, 'hours_day': 24.0, 'saved_kwh_day': 8.4, 'avoid_us_kg': 3.6, 'avoid_qc_kg': 0.168, 'pay_us_weeks': 6.5, 'pay_qc_years': 2.7, 'life_long_y': 5.0, 'life_cut_pct': 40.0, 'bloom_final_t': 24.69, 'bloom_project_t': 66.29, 'bloom_final_pct': 37.0, 'bloom_project_mult': 2.7, 'bloom_models_t': 35.8, 'sweep_n': 50.0, 'sweep_pct': 10.0, 'sweep_runs': 5.0, 'prompts_b': 1.0, 'serve_mwh_day': 240.0, 'serve_cross_day': 184.0, 'lab_cross_days': 1.3, 'radio_lo_pj': 100000.0, 'radio_hi_pj': 500000.0, 'fp32_pj': 3.7, 'int32_add_pj': 0.1, 'radio_x_lo': 27027.0, 'radio_x_hi': 135135.0, 'radio_x_floor': 27000.0, 'wake_vad_uw': 10.0, 'wake_stage_uw': 100.0, 'wake_full_mw': 10.0, 'wake_full_ms': 50.0, 'wake_avg_uw': 15.5, 'wake_x': 645.0, 'cas_edge_mj': 0.5, 'cas_esc': 0.1, 'cas_esc_pct': 10.0, 'cas_tx_mj': 10.0, 'cas_cloud_mj': 50.0, 'cas_mean_mj': 6.5, 'cas_only_mj': 60.0, 'cas_save_pct': 89.0, 'geo_mwh': 10000.0, 'geo_cut_pct': 15.0, 'geo_pl_t': 8200.0, 'geo_pl_cut_t': 6970.0, 'geo_qc_t': 200.0, 'geo_ratio': 41.0, 'carbon_price': 100.0, 'priced_tco_musd': 25.3, 'priced_gap_musd': 0.5, 'eu_min_pct': 20.0, 'eu_max_pct': 38.0, 'eu_hi_pct': 36.0, 'eu_lo_pct': 23.0, 'eu_ratio': 1.57, 'wind_min_gw': 27.0, 'wind_max_gw': 111.0, 'water_10mw': 10.0, 'water_10mw_ml': 158.0, 'latent_kj': 2260.0, 'jev_unit_pct': 50.0, 'jev_unit': 0.5, 'jev_vol': 4.0, 'jev_vol_pct': 300.0, 'jev_net': 2.0, 'jev3_unit_x': 30.0, 'jev3_vol': 100.0, 'jev3_net': 3.3, 'kaplan_alpha': 0.05, 'kaplan_pct': 10.0, 'kaplan_x': 8.2, 'kaplan_x2': 68.0, 'us_2014_twh': 58.0, 'us_2024_twh': 192.0, 'us_2030_twh': 649.0, 'us_2030_lo': 521.0, 'us_2030_hi': 843.0, 'us_growth': 3.3, 'cso_2015_pct': 5.0, 'cso_2023_pct': 21.0, 'cso_2015_gwh': 1238.0, 'cso_2023_gwh': 6334.0, 'cso_growth': 5.1, 'pgd_passes': 8.0, 'pgd_attack': 7.0, 'pgd_update': 1.0}
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'assets' / 'kit'))
 import slideplot as sp
 from matplotlib.patches import FancyBboxPatch, Rectangle
 P_ACC = 11.4688
-P_IT = 15.7696
-P_FAC = 17.661952
-E_FAC = 33245.52
+P_IT = 20.8896
+P_FAC = 23.396352
+E_FAC = 44039.52
 HOURS = 1882.324219
 EMB_T = 192.456621
 EMBODIED_KG = 164.0
-CARBON = {'Norway': 332.4552, 'Quebec': 664.9104, 'France': 1662.276, 'EU average': 8976.2904, 'Germany': 12799.5252, 'US average': 14262.32808, 'China': 18451.2636, 'India': 23936.7744, 'Poland': 27261.3264}
+CARBON = {'Norway': 440.3952, 'Quebec': 880.7904, 'France': 2201.976, 'EU average': 11890.6704, 'Germany': 16955.2152, 'US average': 18892.95408, 'China': 24441.9336, 'India': 31708.4544, 'Poland': 36112.4064}
 GRID = {'Norway': 10.0, 'Quebec': 20.0, 'France': 50.0, 'EU average': 270.0, 'Germany': 385.0, 'US average': 429.0, 'China': 555.0, 'India': 720.0, 'Poland': 820.0}
 C = sp.C
 plt = sp.plt
@@ -75,9 +75,9 @@ def power_energy(k, size=(5.6, 3.4), fs=16):
         ax.bar(0, v, bottom=bottom, color=col, width=0.6)
         ax.text(0.36, bottom + v / 2, lab, va='center', ha='left', fontsize=fs - 3, color=col, fontweight='bold')
         bottom += v
-    ax.text(0.08, P_FAC + 0.5, '17.66 MW', ha='center', va='bottom', fontsize=fs - 1, fontweight='bold')
+    ax.text(0.08, P_FAC + 0.5, '23.40 MW', ha='center', va='bottom', fontsize=fs - 1, fontweight='bold')
     ax.set_xlim(-0.45, 1.25)
-    ax.set_ylim(0, 22)
+    ax.set_ylim(0, 30)
     ax.set_ylabel('MW', fontsize=fs - 2)
     ax.set_xticks([])
     ax.tick_params(labelsize=fs - 3)
@@ -87,10 +87,10 @@ def power_energy(k, size=(5.6, 3.4), fs=16):
     p = P_FAC * np.ones_like(t)
     bx.fill_between(t, 0, p, color=C['compute_l'], alpha=a, lw=0)
     bx.plot(t, p, color=C['compute'], lw=2.5, alpha=a)
-    bx.text(HOURS / 48, P_FAC / 2, '33.2 GWh', ha='center', va='center', fontsize=fs + 2, fontweight='bold', color=C['compute'], alpha=a)
-    bx.text(HOURS / 48, P_FAC / 2 - 4.2, '17.66 MW × 1,882 h', ha='center', va='center', fontsize=fs - 3, color=C['text'], alpha=a)
+    bx.text(HOURS / 48, P_FAC / 2, '44.0 GWh', ha='center', va='center', fontsize=fs + 2, fontweight='bold', color=C['compute'], alpha=a)
+    bx.text(HOURS / 48, P_FAC / 2 - 4.2, '23.40 MW × 1,882 h', ha='center', va='center', fontsize=fs - 3, color=C['text'], alpha=a)
     bx.set_xlim(0, 90)
-    bx.set_ylim(0, 22)
+    bx.set_ylim(0, 30)
     bx.set_xlabel('Days', fontsize=fs - 2, alpha=max(a, 0.0))
     bx.tick_params(labelsize=fs - 3, colors=C['text'] if a else 'white')
     for s in ('bottom', 'left'):
@@ -99,7 +99,7 @@ def power_energy(k, size=(5.6, 3.4), fs=16):
     sp.save(fig, out / f'power_energy_step{k}.svg')
 for k in (1, 2):
     power_energy(k)
-RACK_ROWS = [('GPUs (32 × 700 W)', 22.4, 'compute'), ('Host CPUs, DRAM', 3.2, 'memory'), ('NVSwitch', 1.6, 'network'), ('InfiniBand', 0.8, 'network'), ('Conversion in IT', 2.8, 'neutral')]
+RACK_ROWS = [('GPUs (32 × 700 W)', 22.4, 'compute'), ('Host CPUs, DRAM', 9.6, 'memory'), ('NVSwitch', 3.2, 'network'), ('InfiniBand', 1.6, 'network'), ('Conversion in IT', 4.0, 'neutral')]
 
 def rack_fig(k, size=(5.8, 1.7), fs=13):
     fig, ax = plt.subplots(figsize=size)
@@ -110,13 +110,13 @@ def rack_fig(k, size=(5.8, 1.7), fs=13):
         left += v
     ax.text(11.2, 0, 'GPUs 22.4 kW', ha='center', va='center', fontsize=fs, color='white', fontweight='bold')
     a2 = 1.0 if k >= 2 else 0.0
-    ax.text(26.6, 0.5, 'host, switches, conversion: 8.4 kW', ha='center', va='bottom', fontsize=fs - 1, color=C['memory'], fontweight='bold', alpha=a2)
+    ax.text(31.6, 0.5, 'Host, network, conversion: 18.4 kW', ha='center', va='bottom', fontsize=fs - 1, color=C['memory'], fontweight='bold', alpha=a2)
     a3 = 1.0 if k >= 3 else 0.0
-    ax.barh(0, 2.7, left=30.8, color=C['neutral_l'], edgecolor=C['neutral'], hatch='//', height=0.7, lw=1, alpha=a3)
-    ax.text(34.0, 0, '+ facility 2.7 kW\n= 33.5 kW (1.50×)', ha='left', va='center', fontsize=fs - 1, fontweight='bold', color=C['text'], alpha=a3)
-    ax.annotate('', xy=(0, -0.55), xytext=(30.8, -0.55), arrowprops=dict(arrowstyle='|-|,widthA=0.35,widthB=0.35', color=C['memory'], lw=1.5, alpha=a2))
-    ax.text(15.4, -0.85, 'IT load 30.8 kW = 1.38× the GPUs', ha='center', va='top', fontsize=fs, color=C['memory'], fontweight='bold', alpha=a2)
-    ax.set_xlim(0, 47)
+    ax.barh(0, 6.2, left=40.8, color=C['neutral_l'], edgecolor=C['neutral'], hatch='//', height=0.7, lw=1, alpha=a3)
+    ax.text(48.0, 0, '+ facility 6.2 kW\n= 47.0 kW (2.10×)', ha='left', va='center', fontsize=fs - 1, fontweight='bold', color=C['text'], alpha=a3)
+    ax.annotate('', xy=(0, -0.55), xytext=(40.8, -0.55), arrowprops=dict(arrowstyle='|-|,widthA=0.35,widthB=0.35', color=C['memory'], lw=1.5, alpha=a2))
+    ax.text(20.4, -0.85, 'IT load 40.8 kW = 1.82× the GPUs', ha='center', va='top', fontsize=fs, color=C['memory'], fontweight='bold', alpha=a2)
+    ax.set_xlim(0, 65)
     ax.set_ylim(-1.55, 1.05)
     hide_axis(ax)
     sp.save(fig, out / f'rack_step{k}.svg')
@@ -126,7 +126,7 @@ for k in (1, 2, 3):
 def chain_fig(k, size=(5.9, 1.9), fs=12):
     fig, ax = plt.subplots(figsize=size)
     w, gap = (2.3, 0.45)
-    boxes = [('GPU', '21.6 GWh', '30.84M GPU-h\n× 700 W', 'compute'), ('IT', '29.7 GWh', '× 1.375 host,\nfabric', 'memory'), ('Facility', '33.2 GWh', '× PUE 1.12', 'neutral'), ('CO$_2$', '14,262 t', '× 429 g/kWh\n(US average)', 'danger')]
+    boxes = [('GPU', '21.6 GWh', '30.84M GPU-h\n× 700 W', 'compute'), ('IT', '39.3 GWh', '× 1.821 for IT\n(40.8 / 22.4)', 'memory'), ('Facility', '44.0 GWh', '× PUE 1.12', 'neutral'), ('CO$_2$', '18,893 t', '× 429 g/kWh\n(US average)', 'danger')]
     for i, (title, value, how, ck) in enumerate(boxes):
         x = i * (w + gap)
         a = 1.0 if k > i else 0.0
@@ -235,7 +235,7 @@ def embodied_fig(k, size=(5.8, 2.9), fs=13):
     fig, ax = plt.subplots(figsize=size)
     us = CARBON['US average']
     qc = CARBON['Quebec']
-    rows = [('US average grid', us, '1.3%'), ('Quebec grid', qc, '22%')]
+    rows = [('US average grid', us, '1.0%'), ('Quebec grid', qc, '18%')]
     ax.text(0, 4.62, 'Llama 3.1 405B run (derived)', fontsize=fs, fontweight='bold', color=C['text'], va='center')
     for i, (lab, op, share) in enumerate(rows):
         y = 4 - i
@@ -304,12 +304,12 @@ def crossover_fig(k, size=(4.3, 2.9), fs=14):
     daily = 240.0
     serve = daily * days
     ax.axhline(E_FAC / 1000, color=C['neutral'], lw=2.5)
-    ax.text(3, E_FAC / 1000 + 1.2, 'training once: 33.2 GWh', fontsize=fs - 1, color=C['neutral'], fontweight='bold')
+    ax.text(3, E_FAC / 1000 + 1.2, 'training once: 44.0 GWh', fontsize=fs - 1, color=C['neutral'], fontweight='bold')
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot(days, serve / 1000, color=C['compute'], lw=3, alpha=a2)
-    d = 138.523
+    d = 183.498
     ax.plot(d, E_FAC / 1000, 'o', ms=11, color=C['compute'], alpha=a2)
-    ax.text(d + 7, E_FAC / 1000 - 5.5, 'day 139', fontsize=fs, fontweight='bold', color=C['compute'], alpha=a2)
+    ax.text(195, E_FAC / 1000 - 11, 'day 184', ha='right', va='top', fontsize=fs, fontweight='bold', color=C['compute'], alpha=a2)
     ax.text(108, 7, 'serving: 1 billion\nprompts a day\nat 0.24 Wh', fontsize=fs - 0.5, color=C['compute'], fontweight='bold', alpha=a2)
     ax.set_xlim(0, 200)
     ax.set_xticks([0, 50, 100, 150, 200])
@@ -354,14 +354,14 @@ def regions_fig(size=(5.8, 3.0), fs=13):
         ax.barh(y, t, color=C[ck] if ck != 'neutral' else C['neutral_l'], edgecolor=C[ck], height=0.7)
         ax.text(-300, y, f'{name} ({g:g} g/kWh)', ha='right', va='center', fontsize=fs, fontweight='bold')
         ax.text(t + 300, y, f'{t:,.0f} t', va='center', fontsize=fs, fontweight='bold', color=C[ck])
-    ax.set_xlim(0, 33000)
+    ax.set_xlim(0, 45000)
     ax.set_ylim(-0.6, n - 0.4)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xticks([0, 10000, 20000, 30000])
-    ax.set_xticklabels(['0', '10,000', '20,000', '30,000'])
+    ax.set_xticks([0, 10000, 20000, 30000, 40000])
+    ax.set_xticklabels(['0', '10,000', '20,000', '30,000', '40,000'])
     ax.tick_params(labelsize=fs - 1)
-    ax.set_xlabel('t CO$_2$ for the same 33.2 GWh (derived)', fontsize=fs - 1)
+    ax.set_xlabel('t CO$_2$ for the same 44.0 GWh (derived)', fontsize=fs - 1)
     sp.save(fig, out / 'regions.svg')
 regions_fig()
 

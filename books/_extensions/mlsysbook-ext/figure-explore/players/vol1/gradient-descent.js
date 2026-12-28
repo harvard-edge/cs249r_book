@@ -19,7 +19,8 @@ const states=D.rows[0].map((left,i)=>{
   description=`The red point crosses back to w = ${fmt(right.weight)}. It lands a little lower on the curve than on its previous step, so the loss falls even as the weight changes direction. The green point moves to w = ${fmt(left.weight)} and stays to the left of the minimum at w = ${minimum}.`;
  }else if(i===D.steps){
   const remaining=D.rows.map(rows=>Math.abs((rows[1].weight-D.minimum)/(rows[0].weight-D.minimum)));
-  description=`Each green step leaves ${fmt(remaining[0]*100)}% of the preceding distance to the minimum. Each red step crosses to the other side with ${fmt(remaining[1]*100)}% of that distance still to go. After ${D.steps} updates the losses are ${fmt(left.loss)} and ${fmt(right.loss)}, respectively.`;
+  const limit=1/D.curvature;
+  description=`Each green step leaves ${fmt(remaining[0]*100)}% of the preceding distance to the minimum. Each red step crosses to the other side with ${fmt(remaining[1]*100)}% of that distance still to go. After ${D.steps} updates the losses are ${fmt(left.loss)} and ${fmt(right.loss)}, respectively. At a learning rate of ${fmt(limit)}, the weight would oscillate at a fixed distance from the minimum. Above that rate, the loss diverges.`;
  }else{
   const nextDirection=right.gradient>0?'left':'right';
   description=`At w = ${fmt(left.weight)}, the green point is on a flatter part of the curve, so its next step shrinks. The red point lands at w = ${fmt(right.weight)}. Its slope of ${fmt(right.gradient)} sends the next update ${nextDirection}.`;

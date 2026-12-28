@@ -373,7 +373,7 @@
               'font-weight': '700',
               fill: activeB === 1 ? '#8B131D' : '#003F5F'
             },
-            `${share.toFixed(1)}% weight+ALU`
+            `${share.toFixed(1)}% for weights`
           )
         );
       }
@@ -394,8 +394,9 @@
 
       liveStrip.innerHTML = `
         <span><strong>${phaseLabel}</strong> (${denomCount} FLOP/byte)</span>
+        <span>Per parameter per token, excluding KV traffic</span>
         <span>Weights <strong>${movePj.toFixed(1)} pJ</strong> (${movePct.toFixed(1)}%)</span>
-        <span>Compute <strong>20.0 pJ</strong> (${compPct.toFixed(1)}% · +KV reads)</span>
+        <span>Compute <strong>20.0 pJ</strong> (${compPct.toFixed(1)}%)</span>
       `;
 
       meters.innerHTML = `
@@ -430,9 +431,9 @@
       layout: 'compact',
       title: 'Why does small-batch decoding spend far more energy moving weights than computing on them?',
       intro:
-        'Compare weight reuse across 8 prompt tokens in prefill against batch-1 decode spending 320 pJ on weight movement for 20 pJ of arithmetic until batch 16.',
+        'In this DRAM model, moving one weight costs 320 pJ. Each token uses that weight for 20 pJ of arithmetic. A decode batch of 16 shares the read across 16 tokens.',
       scope:
-        'Modeled per-parameter dynamic energy from mlsysim Scenarios.BatchOneDecodeWeightEnergy (DecodeEnergySplit): FP16 weights (2 bytes at 160 pJ/byte off-package DRAM reference = 320 pJ per weight fetch) and 2 FLOPs per parameter per token (at 10 pJ/FLOP = 20 pJ arithmetic), giving a 16 FLOP/byte energy crossover at batch B = 16. On-package HBM lowers the byte coefficient without reversing the batch-1 imbalance; KV-cache reads add per-sequence memory energy.',
+        'Modeled per-parameter dynamic energy from mlsysim Scenarios.BatchOneDecodeWeightEnergy (DecodeEnergySplit): FP16 weights (2 bytes at 160 pJ/byte off-package DRAM reference = 320 pJ per weight fetch) and 2 FLOPs per parameter per token (at 10 pJ/FLOP = 20 pJ arithmetic), giving a 16 FLOP/byte energy crossover at batch B = 16. At the chapter’s HBM2 rate, fetching the same weight costs 63.52 pJ. The displayed split uses off-package DRAM and excludes KV-cache reads.',
       viewControls,
       steps,
       render(i, { stage, details }) {

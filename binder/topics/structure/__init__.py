@@ -4,7 +4,6 @@ from binder.topics.structure import (
     appendix_opening,
     blank_before,
     case,
-    contracts,
     h2_landings,
     heading_levels,
     ids,
@@ -31,5 +30,4 @@ CHECKS = (
     blank_before.CHECK,
     unnumbered_target.CHECK,
     tree.CHECK,
-    contracts.CHECK,
 )

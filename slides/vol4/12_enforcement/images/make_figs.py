@@ -498,8 +498,8 @@ def onset_clock(step):
     ax.axvline(rack_ms, color=RED, ls='--', lw=2.0)
     ax.text(rack_ms + 4, 1.50, 'rack limit\n(+131.0 mm)', ha='left', va='top', fontsize=11, color=RED, fontweight='bold')
     if step == 1:
-        ax.barh(0, 165.0, left=0, color=SLATE_F, edgecolor='#94A3B8', ls='--', lw=1.4, height=0.52)
-        ax.text(82.5, 0, '200 ms host stall: fits?', ha='center', va='center', fontsize=11, color=SLATE, fontweight='bold')
+        ax.barh(0, 200.0, left=0, color=SLATE_F, edgecolor='#94A3B8', ls='--', lw=1.4, height=0.52)
+        ax.text(100.0, 0, '200 ms host stall: fits?', ha='center', va='center', fontsize=11, color=SLATE, fontweight='bold')
     if step >= 2:
         ax.barh(0, 60.0, left=0, color=BLUE, height=0.52, edgecolor='white')
         ax.barh(0, 140.0, left=60.0, color=AMBER, height=0.52, edgecolor='white')

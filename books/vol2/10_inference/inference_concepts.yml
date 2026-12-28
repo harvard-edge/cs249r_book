@@ -26,73 +26,60 @@ concept_map:
     - Serving hierarchy
     - Multi-LoRA batched adapter execution
   claims:
-    Serving cost dominance: Lifetime cost is training once plus cost per query times traffic times deployment time,
-      so at high volume serving overtakes training within days to weeks and the lever is cost per completed request
-      at a fixed mix, quality, and SLO.
-    SLO goodput and the serving tax: For a fixed request mix, SLO goodput counts completions per second that meet the
-      endpoint's acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
-      network, serialization, coordination, and queueing.
-    Batch formation trades waiting for reuse: 'Throughput approaches 1/t_req past a knee near t_0/t_req, a batching window caps formation delay
-      but not queueing, Little''s law determines mean concurrency from arrival rate and mean latency, and
-      per-replica throughput and target utilization determine replica count.'
+    Serving cost dominance: At a fixed serving cost rate, dividing the training expense by the rate gives the time in
+      seconds at which cumulative serving expense equals training expense, after which serving dominates.
+    SLO goodput and the serving tax: SLO goodput counts completed requests per second whose responses meet the endpoint's
+      acceptance and latency requirements, so exposed work outside the model can reduce goodput even when inference is
+      fast.
+    Batch formation trades waiting for reuse: A batch amortizes weight reads by reusing each weight read across more requests,
+      which raises arithmetic intensity, while a time limit bounds formation delay and queueing can still grow near capacity.
     Iteration-level batching: Fixed batch membership strands slots when output lengths differ, and admitting requests
       at iteration boundaries recovers that capacity only when requests are waiting, KV memory is free, and per-iteration
       scheduling is cheap relative to a decode step.
-    Prefill-decode interference and chunked prefill: Batching raises decode intensity while weight reads dominate, with gains limited by compute, KV
-      traffic, capacity, or latency, and chunking prefill limits decoder stalls at the cost of prompt delay
-      while separate pools must repay KV transfer costs in measured goodput.
-    KV cache as admission budget: KV bytes per token = 2 x layers x KV heads x head dimension x bytes, so maximum
-      batch is free HBM over context times bytes per token, weight fit does not establish serving capacity, and
-      each lever changes a different factor; resident LoRA adapters draw on the same HBM pool, so adapter locality
-      is an admission decision, and preempting a running request means choosing to retain, swap, recompute, or
-      reject its KV state against the waiting request's deadline.
-    Serving parallelism chosen by the SLO: Weight bytes set the minimum shard count, but latency follows the per-request
-      Fleet Law, so tensor parallelism divides layer compute while paying collectives per token whose fixed latency
-      dominates decode and keeps it inside one fast domain.
-    State-aware request routing: Two random probes cut the maximum load from log n / log log n to log log n in the
-      static model, but serving needs a work signal (active tokens, remaining decode, KV pressure) and atomic admit-or-reject
-      because probes go stale and requests differ fiftyfold in remaining work; across regions the balancer first
-      filters by data-placement policy, artifact version, readiness, and capacity and only then chooses by measured
-      latency or cost. Routing a request to a replica with a cached prefix pays off only when the saved prefill
-      time exceeds the extra wait.
-    Paged KV allocation and prefix sharing: Contiguous maximum-length reservation strands most reserved KV memory,
-      and paged allocation through per-sequence block tables bounds waste to the last block and lets compatible
-      prefixes share physical blocks copy-on-write.
-    Serving precision decision: The roofline regime picks the format, weight-only low-bit formats for bandwidth-bound
-      decode and weight-activation W8A8 or FP8 for compute-bound prefill, with block-wise scaling containing weight
-      outliers and PTQ tried before QAT, so a precision change is deployed only for the resource that binds and only
-      with quality measured beside throughput, and the runtime must keep the packed format resident, select supported
-      kernels, and plan KV around real allocations.
-    Overload containment: A slowing replica becomes a fleet failure when timeouts and retries consume neighbors'
-      headroom, so circuit breakers withdraw it, backpressure pushes overload upstream to admission control, and
-      deadlines travel with cancellation.
-    Token-denominated tenant isolation: Pooling tenants raises utilization only with enforced isolation, so quotas
-      bound request rate, concurrency, input and output tokens, KV pages, and accelerator time, checked and reserved
-      atomically.
-    Phase-aware autoscaling and cold start: Average utilization is the wrong control signal, so scaling acts on
-      outstanding work against phase-specific service rates with asymmetric hysteresis, and a large-model cold start
-      takes minutes that a ready reserve must cover.
-    Per-request compute budget: At a fixed decode rate, serial reasoning adds the time to generate the reasoning tokens to the direct
-      answer time and extends KV residency. Its quality gain must justify the recurring latency and capacity
+    Prefill-decode interference and chunked prefill: Sharing weight reads raises decode intensity until compute, KV traffic,
+      capacity, or latency binds, while chunked prefill shortens token gaps at the cost of later first tokens and separate
+      pools must repay the cost of transferring the cache.
+    KV cache as admission budget: The KV cache limits admission because each cached token consumes space for keys and
+      values across all layers and KV heads, and the scheduler must budget for adapter weights and compare retaining,
+      swapping, or rebuilding a displaced request’s state with rejecting work.
+    Serving parallelism chosen by the SLO: The weights and runtime state must fit, and the time saved by splitting a layer
+      across devices must cover two full-activation reductions whose startup cost can dominate a short decode step.
+    State-aware request routing: Two random probes reduce maximum occupancy in a static placement model, while a serving
+      router must filter eligible regions, compare remaining work and cache reuse against waiting time, and reserve capacity
+      atomically before admitting a request.
+    Paged KV allocation and prefix sharing: Contiguous maximum-length reservation strands most reserved KV memory, and
+      paged allocation through per-sequence block tables bounds waste to the last block and lets compatible prefixes share
+      physical blocks copy-on-write.
+    Serving precision decision: Weight-only quantization can reduce memory traffic during decode, while faster arithmetic
+      in compute-bound prefill requires supported weight and activation formats, and the team must check output quality
+      after conversion before deciding whether to train for lower precision.
+    Overload containment: Circuit breakers isolate failing destinations, backpressure signals overload upstream, and the
+      service limits retries and cancels work when a request’s deadline expires.
+    Token-denominated tenant isolation: The service must check and reserve each tenant’s request, concurrency, token,
+      KV-page, and accelerator-time budgets atomically and release the resources when work ends or is canceled.
+    Phase-aware autoscaling and cold start: The controller compares outstanding work with each phase’s service capacity,
+      scales down only after sustained low demand, and keeps enough replicas ready to cover requests due before new replicas
+      can serve.
+    Per-request compute budget: At a fixed decode rate, serial reasoning adds the time to generate the reasoning tokens
+      to the direct answer time and extends KV residency. Its quality gain must justify the recurring latency and capacity
       cost.
-    Tail latency under fan-out: A request that waits for N independent leaves is slow with probability 1 - (1 - q)^N,
-      so 100 leaves at their own p99 leave about 63 percent of requests slow and holding the request at p99 needs
-      each leaf near p99.99, which makes fan-out width a tail cost that fewer shards, queue-aware routing, deadlines
-      with partial results, and hedging each attack.
-    Speculative decoding: A draft model proposes K tokens that the target verifies in one pass while preserving
-      its distribution, so the gain depends on acceptance rate, draft cost, and spare compute, and it vanishes as
-      batching consumes decode's compute headroom.
-    Feature-parallel sparse serving: Recommendation serving batches sparse embedding lookups alongside dense stages
-      and places hot, warm, and cold table shards across memory tiers to meet the lookup tail deadline.
-    Edge response and semantic caching: Serving exact-match and semantic caches at CDN points of presence cuts
-      central inference load and latency only under explicit authorization, tenant-isolation, and freshness gates.
+    Tail latency under fan-out: A request that waits for every leaf inherits the slowest response, so under independence
+      a wider fan-out tightens each leaf’s latency target and makes shard count, routing, partial results, and hedging
+      part of the tail budget.
+    Speculative decoding: A draft model proposes tokens in sequence and the target checks them together, with correction
+      preserving the target distribution and the speedup depending on acceptance, draft cost, and idle compute.
+    Feature-parallel sparse serving: Recommendation serving batches sparse embedding lookups alongside dense stages and
+      places hot, warm, and cold table shards across memory tiers to meet the lookup tail deadline.
+    Edge response and semantic caching: A nearby cache can serve a stored reply to a repeated or similar query only when
+      the caller is authorized, the tenant may access the entry, and the reply matches the current model, context, generation
+      policy, and freshness requirements.
     Cascaded and decoupled serving pipelines: Multi-stage ranking cascades (L0 through L3) spend compute in proportion
-      to candidate survival, while two-tower retrieval decouples offline item embedding refresh from online query
-      scoring under freshness bounds.
-    Serving hierarchy: 'The request, replica, service, and platform levels respectively target user-visible latency,
-      replica throughput, aggregate service capacity, and cross-tenant resource efficiency.'
-    Multi-LoRA batched adapter execution: 'Batched gather-matrix-vector kernels let requests with different adapters share kernel launches,
-      while unified paging reduces fragmentation across adapter weights and KV state.'
+      to candidate survival, while two-tower retrieval decouples offline item embedding refresh from online query scoring
+      under freshness bounds.
+    Serving hierarchy: The request, replica, service, and platform levels respectively target user-visible latency, replica
+      throughput, aggregate service capacity, and cross-tenant resource efficiency.
+    Multi-LoRA batched adapter execution: Batched gather-matrix-vector kernels let requests with different adapters share
+      kernel launches, while unified paging reduces fragmentation across adapter weights and KV state.
   previews:
     - concept: Adaptation method by budget term
       owner: 11_edge_intelligence
@@ -159,8 +146,6 @@ concept_map:
     - Head-of-Line Blocking
     - Iteration-Level Scheduling
     - QPS
-    - CapEx
-    - OpEx
     - HBM
     - HBM3
     - NVLink
@@ -185,7 +170,6 @@ concept_map:
     - Draft Model
     - Target Model
     - Acceptance Rate
-    - Rejection Sampling
     - Speculation Overhead
     - Self-Speculative Decoding
     - Medusa
@@ -200,17 +184,13 @@ concept_map:
     - Post-Training Quantization
     - Quantization-Aware Training
     - FP16
-    - BF16
     - FP8
-    - FP4
     - INT8
     - INT4
     - W4A16
     - W8A8
     - TensorRT-LLM
-    - ONNX Runtime
     - CUDA
-    - JIT Compilation
     - Model Registry
     - Semantic Caching
     - Arithmetic Intensity
@@ -221,32 +201,32 @@ concept_map:
     - Spot Instances
     - Preemptible Instances
   formulas:
-    - T_{\text{total}} = T_{\text{compute}} + T_{\text{network}} + T_{\text{serialization}} + T_{\text{coordination}}
-      + T_{\text{queuing}}
-    - C_{\text{total}} = C_{\text{training}} + C_{\text{serving}} \times T_{\text{deployment}} \times Q_{\text{rate}}
-    - T_{\text{lat}}(B) = T_{\text{fixed}} + B \times T_{\text{variable}}
-    - X(B) = \frac{B}{L_{\text{lat}}(B)} = \frac{B}{T_{\text{fixed}} + B \times T_{\text{variable}}}
-    - Q_{\text{req}} = \lambda_{\text{arr}} \cdot T_{\text{lat}}
-    - S(B) = \alpha + \beta \cdot B
-    - \mu_{\text{eff}}(B) = \frac{B}{S(B)} = \frac{B}{\alpha + \beta \cdot B}
-    - E[T] = E[W] + E[S_{\text{batch}}] + E[S_{\text{compute}}]
-    - E[B] = \min(B_{\text{max}}, \lambda \cdot T_{\text{max}})
-    - B = \operatorname{arg\,min}_{B} E[T(B)] \quad \text{subject to} \quad \mu_{\text{eff}}(B) \geq \lambda
-    - E[T(B)] = E[W(B)] + \frac{B}{2\lambda} + S(B)
-    - E[W] = \frac{\lambda \cdot E[S^2]}{2(1 - \rho)}
-    - \text{Throughput gain} \approx 1 + \frac{\text{CV}^2}{2}
-    - W = 1 - \frac{O_{\text{useful}}}{O_{\text{traditional}}} = 1 - \frac{\bar{S}}{S_{\text{max}}}
-    - M_{\text{KV,total}} = 2 \times N_{\text{layers}} \times N_{\text{KV heads}} \times d_{\text{head}} \times
-      s_{\text{elem}} \times S \times B
-    - \text{Memory}_{\text{weights}} = P \times \frac{b}{8} \text{ bytes}
-    - T_{\text{inference}} = \frac{T_{\text{compute}}}{t} + 2 \times T_{\text{allreduce}}\left(\frac{A}{t}\right)
-    - E[\text{max queue}]_{\text{two choices}} = \Theta(\log \log n)
-    - T_{\text{response}} = T_{\text{detect}} + T_{\text{decide}} + T_{\text{provision}} + T_{\text{load}} + T_{\text{warmup}}
-    - \text{Decode throughput} \propto \frac{\text{Memory bandwidth}}{\text{Model size in bytes}}
-    - \mathbb{E}[N_{\text{emit}}] = \frac{1-\alpha_{\text{acc}}^{K+1}}{1-\alpha_{\text{acc}}}
-    - s_i = \frac{x_{\max,i} - x_{\min,i}}{2^{b} - 1}
-    - T_{\text{handoff}} = \alpha + \frac{M_{\text{KV}}}{\beta}
-    - P(\text{request slow}) = 1 - (1 - p)^{N}
+    - \EndToEndRequestLatency= \InferenceLatency+ \NetworkLatency+ \SerializationLatency+ \CoordinationLatency+ \QueueingLatency
+    - \ModelLifetimeCost= \TrainingCost + \ServingCostPerQuery\times \DeploymentDuration\times \ArrivalRate
+    - \BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime+ \BatchSize\times \MarginalRequestServiceTime
+    - \EffectiveServiceRate(\BatchSize) = \frac{\BatchSize}{\BatchServiceTime(\BatchSize)} = \frac{\BatchSize}{\BatchFixedOverheadTime+
+      \BatchSize\times \MarginalRequestServiceTime}
+    - \RequestConcurrency = \ArrivalRate \cdot \RequestTimeInSystem
+    - \RequestTimeInSystem = \mathbb{E}[\QueueingLatency] + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime(\BatchSize)]
+    - \text{Estimated batch size} \approx \ArrivalRate \times \BatchingWindow \text{ (ignoring the opening request, before
+      the size cap)}
+    - \text{Improvement} \approx \frac{\BatchMaxOutputLength}{\BatchMeanOutputLength} = \frac{\WorkloadMeanOutputLength+
+      \BatchMaximumDeviationMultiple\OutputLengthStandardDeviation}{\WorkloadMeanOutputLength} = 1 + \BatchMaximumDeviationMultiple\cdot
+      \text{CV}
+    - \PaddingWasteFraction= 1 - \frac{\UsefulModelFlops}{\StaticBatchingOperations} = 1 - \frac{\sum_{i=1}^{\BatchSize}
+      \RequestOutputLength_i}{\BatchSize\times \BatchMaxOutputLength} = 1 - \frac{\BatchMeanOutputLength}{\BatchMaxOutputLength}
+    - \KvCacheMemory = \BatchSize \times \SequenceLength \times \KvCacheBytesPerToken,\qquad \KvCacheBytesPerToken = 2
+      \times \LayerCount \times \KvHeadCount \times \AttentionHeadDimension \times \ElementStorageSize
+    - \WeightMemory = \Parameters\times \frac{\NumericBitWidth}{8} \text{ bytes}
+    - \TensorParallelLayerTime= \frac{\IronLawComputeTime}{\TensorParallelDegree} + 2 \times \AllReduceCompletionTime(\CollectivePayloadSize)
+    - \mathbb{E}[\text{max bin occupancy}]_{\text{two choices}} = \AsymptoticTightBound(\log \log \ReplicaCount)
+    - \AutoscalingResponseTime= \AutoscalingDetectionTime+ \AutoscalingDecisionTime+ \ReplicaProvisioningTime+ \ReplicaModelLoadTime+
+      \ReplicaWarmupTime
+    - \text{Weight-streaming time floor} = \frac{\WeightMemory}{\SustainedMemoryBandwidth}
+    - \mathbb{E}[\RoundEmittedTokenCount] = \frac{1-\DraftTokenAcceptanceProbability^{\SpeculativeDraftLength+1}}{1-\DraftTokenAcceptanceProbability}
+    - \QuantizationScale_i = (\BlockRangeMaximum- \BlockRangeMinimum) / (2^{\NumericBitWidth}- 1) \text{ (affine)}
+    - \KvCacheHandoffTime= \MessageStartupLatency+ \frac{\KvCacheMemory}{\LinkBandwidth}
+    - \Pr(\text{at least one late leaf}) = 1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}
   methodologies:
     - Total cost of serving analysis
     - Serving tax latency budgeting
@@ -330,41 +310,31 @@ concept_map:
       target:
         chapter: 10_inference
         concept: SLO goodput and the serving tax
-      explanation: Serving cost dominance makes cost depend on useful serving output in SLO goodput and the serving
-        tax.
+      explanation: Serving cost dominance makes cost depend on useful serving output in SLO goodput and the serving tax.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 10_inference
         concept: Serving cost dominance
-        quote: Lifetime cost is training once plus cost per query times traffic times deployment time, so at
-          high volume serving overtakes training within days to weeks and the lever is cost per completed request
-          at a fixed mix, quality, and SLO.
+        quote: cumulative serving expense equals training expense
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
-          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
-          network, serialization, coordination, and queueing.
+        quote: requests per second whose responses meet the endpoint's acceptance and latency requirements
     - source: Batch formation trades waiting for reuse
       predicate: trades throughput against
       target:
         chapter: 10_inference
         concept: SLO goodput and the serving tax
-      explanation: Batch formation trades waiting for reuse trades throughput against SLO goodput and the serving
-        tax.
+      explanation: Batch formation trades waiting for reuse trades throughput against SLO goodput and the serving tax.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 10_inference
         concept: Batch formation trades waiting for reuse
-        quote: 'Throughput approaches 1/t_req past a knee near t_0/t_req, a batching window caps formation delay
-          but not queueing, Little''s law determines mean concurrency from arrival rate and mean latency,
-          and per-replica throughput and target utilization determine replica count.'
+        quote: reusing each weight read across more requests, which raises arithmetic intensity
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
-          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
-          network, serialization, coordination, and queueing.
+        quote: requests per second whose responses meet the endpoint's acceptance and latency requirements
     - source: SLO goodput and the serving tax
       predicate: includes network completion costs from
       target:
@@ -376,38 +346,26 @@ concept_map:
       evidence:
       - chapter: 10_inference
         concept: SLO goodput and the serving tax
-        quote: For a fixed request mix, SLO goodput counts completions per second that meet the endpoint's
-          acceptance and latency requirements, so a 70 ms model in a 100 ms response budget leaves 30 ms for
-          network, serialization, coordination, and queueing.
+        quote: requests per second whose responses meet the endpoint's acceptance and latency requirements
       - chapter: 03_network_fabrics
         concept: ML traffic inversion
-        quote: Synchronous training releases a few large, correlated flows whose completion gates a job-wide
-          barrier, so a fabric is judged by collective completion time and its tail, static ECMP hashing makes
-          persistent hot spots, and oversubscription becomes a workload decision. The chapter defines bulk synchronous
-          parallel (BSP) execution, the barrier model that distributed training later trades against SSP and
-          ASP, and tail latency (p99) at its first use, the completion-time measure later chapters reuse.
+        quote: Synchronous collective phases can generate correlated bursts and long-lived flows
     - source: Batch formation trades waiting for reuse
       predicate: trades concurrency against memory feasibility in
       target:
         chapter: 02_compute_infrastructure
         concept: Capacity and bandwidth are separate tests
-      explanation: Batch formation trades waiting for reuse trades concurrency against memory feasibility in
-        Capacity and bandwidth are separate tests.
+      explanation: Batch formation trades waiting for reuse trades concurrency against memory feasibility in Capacity
+        and bandwidth are separate tests.
       conditions: Read with the workload, scope, and qualifications in the supporting teaching claims.
       status: draft
       evidence:
       - chapter: 10_inference
         concept: Batch formation trades waiting for reuse
-        quote: 'Throughput approaches 1/t_req past a knee near t_0/t_req, a batching window caps formation delay
-          but not queueing, Little''s law determines mean concurrency from arrival rate and mean latency,
-          and per-replica throughput and target utilization determine replica count.'
+        quote: reusing each weight read across more requests, which raises arithmetic intensity
       - chapter: 02_compute_infrastructure
         concept: Capacity and bandwidth are separate tests
-        quote: Memory capacity decides whether model state fits and memory bandwidth decides how fast low-reuse
-          phases run, so batch-1 decode is floored at weight bytes over HBM bandwidth and bandwidth per dollar
-          becomes a procurement metric; the roofline and its ridge point (peak arithmetic over bandwidth) are
-          the hardware screen that tells which ceiling a phase meets before any purchase.
-
+        quote: Capacity determines whether a model's weights *fit*, with headroom for the remaining live state
   learner_graph:
     schema_version: 1
     field_example:
@@ -452,29 +410,20 @@ concept_map:
       status: draft
       evidence:
         section: sec-inference-scale-batching-strategies-scale-6733
-        quote: Processing multiple requests together shares weight reads and kernel launch overhead across
-          more useful work. The resulting service-rate gain can reduce queueing, but waiting to form a batch
-          adds delay; the net effect on request latency depends on load. Single-machine serving applies
-          this insight through dynamic batching\index{Dynamic batching}, which collects requests within
-          a time window before processing them together.
+        quote: Processing multiple requests together shares weight reads and kernel launch overhead across more useful
+          work. The resulting service-rate gain can reduce queueing, but waiting to form a batch adds delay, so the net
+          effect on request latency depends on load.
     - id: vol2.field.31
       source: vol2.serving.kv-cache
       predicate: bounds
       target: vol2.serving.concurrency
       explanation: Growing per-request KV state constrains how many active sequences can share a replica.
-      conditions: Capacity depends on model, precision, sequence lengths, allocator behavior, and reserved
-        headroom.
+      conditions: Capacity depends on model, precision, sequence lengths, allocator behavior, and reserved headroom.
       status: draft
       evidence:
         section: sec-inference-scale-kv-cache-wall
-        quote: A replica's KV footprint is that cost multiplied by every token it holds, $\KvCacheMemory
-          = \BatchSize \times \SequenceLength \times \KvCacheBytesPerToken$, so the largest admissible batch
-          at context $\SequenceLength$ is the HBM left after weights and runtime allocations divided by
-          $\SequenceLength \times \KvCacheBytesPerToken$. Each serving lever acts on a different factor.
-          Grouped-query attention lowers $\KvHeadCount$, KV quantization lowers $\ElementStorageSize$, a
-          shorter admitted context lowers $\SequenceLength$, and paging returns HBM lost to fragmentation
-          without changing the per-token cost. Napkin math \ref{nbk-inference-kv-cache-capacity-estimator} turns this budget into an explicit batch-size
-          limit for a production node.
+        quote: A long-context request can consume nearly all remaining memory in the illustrated configuration, leaving
+          little space for other active sequences.
     - id: vol2.field.32
       source: vol2.serving.slo-goodput
       predicate: uses a different contract from
@@ -484,26 +433,17 @@ concept_map:
       status: draft
       evidence:
         section: sec-inference-scale-fundamental-inversion-training-vs-inference-8834
-        quote: The same targets also define the serving system's capacity metric. **SLO goodput**\index{Goodput!SLO-constrained}
-          is the number of completed requests per second whose responses meet the endpoint's acceptance and latency
-          requirements for a fixed request mix. A ranking service may require a ranked list of acceptable quality
-          by a full-response deadline. A streaming generator may set targets for both TTFT and TPOT.
+        quote: ML goodput, by contrast, measures the fraction of fleet capacity that becomes useful work at the ideal
+          rate. A late or unacceptable response consumes some of that capacity without contributing to SLO goodput.
     - id: vol2.field.54
       source: vol2.hardware.memory-capacity
       predicate: bounds admission using
       target: vol2.serving.kv-cache
       explanation: The cache budget is the memory left after weights and other runtime allocations.
-      conditions: Reserve runtime headroom and account for total cached tokens rather than request count
-        alone.
+      conditions: Reserve runtime headroom and account for total cached tokens rather than request count alone.
       status: draft
       evidence:
         section: sec-inference-scale-kv-cache-wall
-        quote: A replica's KV footprint is that cost multiplied by every token it holds, $\KvCacheMemory
-          = \BatchSize \times \SequenceLength \times \KvCacheBytesPerToken$, so the largest admissible batch
-          at context $\SequenceLength$ is the HBM left after weights and runtime allocations divided by
-          $\SequenceLength \times \KvCacheBytesPerToken$. Each serving lever acts on a different factor.
-          Grouped-query attention lowers $\KvHeadCount$, KV quantization lowers $\ElementStorageSize$, a
-          shorter admitted context lowers $\SequenceLength$, and paging returns HBM lost to fragmentation
-          without changing the per-token cost. Napkin math \ref{nbk-inference-kv-cache-capacity-estimator} turns this budget into an explicit batch-size
-          limit for a production node.
+        quote: The largest admissible batch at context $\SequenceLength$ is therefore the HBM left after weights and runtime
+          allocations divided by $\SequenceLength \times \KvCacheBytesPerToken$.
     maps: []

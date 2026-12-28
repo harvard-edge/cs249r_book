@@ -90,6 +90,8 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  const mobile=svg('g',{class:'ft-mobile','aria-hidden':'true'});
  // A mask hides the clipped tails of the original row titles; the crop ends above the legend.
  mobile.append(svg('rect',{x:30,y:-3,width:D.tx-30,height:70,fill:'#fff'}));
+ // Hide the top of the printed legend below the second score row on phones.
+ mobile.append(svg('rect',{x:35,y:62,width:256,height:6,fill:'#fff'}));
  [['A',D.rowY[0]-2.4],['B',D.rowY[1]-2.4]].forEach(([label,y])=>mobile.append(svg('text',{x:36.4,y,'font-size':8.4,'font-weight':'700',fill:INK,'font-family':'sans-serif'},label)));
  values.append(mobile);
  const narrow=window.matchMedia('(max-width:700px)');

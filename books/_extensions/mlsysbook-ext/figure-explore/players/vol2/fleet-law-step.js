@@ -85,12 +85,12 @@
           { x: 150, y: 32, w: 500, h: 72, rx: 4, stroke: '#1F407A', fill: 'rgba(31, 64, 122, 0.08)' },
           { x: 570, y: 72, w: 80, h: 24, rx: 2, stroke: '#7C3AED', fill: 'rgba(124, 58, 237, 0.15)' }
         ],
-        badge: { x: 455, y: 18, text: 'T_step(N) = 500 units · η_fleet = 330 / 500 = 66.0%', stroke: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
+        badge: { x: 455, y: 18, text: 'T_step(N) = 500 units · f_compute = 330 / 500 = 66.0%', stroke: '#7C3AED', bg: '#F3E8FF', fg: '#6D28D9' },
         focus: 'M42,16h616v136h-616z',
         etaN: '66.0%',
         eta2N: '—',
         stripStep: 'T_step(N) = 500',
-        eq: 'T_step(N) = 330 + 160 + 80 − 70 = 500 units · η_fleet(N) = 66.0%'
+        eq: 'T_step(N) = 330 + 160 + 80 − 70 = 500 units · f_compute(N) = 66.0%'
       },
       {
         cursorX: 315,
@@ -124,10 +124,10 @@
           { x: 400, y: 187, w: 160, h: 72, rx: 4, stroke: '#DC2626', fill: 'rgba(220, 38, 38, 0.13)' },
           { x: 470, y: 227, w: 90, h: 24, rx: 2, stroke: '#7C3AED', fill: 'rgba(124, 58, 237, 0.16)' }
         ],
-        badge: { x: 390, y: 334, text: 'T_step(2N) = 410 (160 beyond ideal) · η = 40.2% · 1.22× speedup', stroke: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
+        badge: { x: 390, y: 334, text: 'T_step(2N) = 410 (160 beyond ideal) · f_compute = 40.2% · 1.22× speedup', stroke: '#DC2626', bg: '#FEE2E2', fg: '#B91C1C' },
         focus: 'M42,20h616v322h-616z',
         etaN: '66.0%',
-        eta2N: '40.2% (< 50% C³ bound)',
+        eta2N: '40.2% (less than half the step)',
         stripStep: 'T_step(2N) = 410 (+160)',
         eq: 'T_step(2N) = 165 + 200 + 90 − 45 = 410 units (250 ideal + 160 excess) · speedup 500/410 = 1.22×'
       }
@@ -162,7 +162,7 @@
       {
         label: 'Add 160 excess units beyond ideal (40.2% share)',
         description:
-          'With a 90-unit synchronization tail, T_step(2N) = 165 + 200 + 90 - 45 = 410 units—160 hatched units past the 250-unit ideal (1.22× speedup vs. 2.00×)—dropping compute share from 66.0% to 40.2% where C³ communication and coordination dominate.'
+          'The 90 units of synchronization bring the step to 410 units. The hatched span marks the 160 units beyond the ideal half-step. The speedup is 1.22×, and useful computation occupies 40.2% of the step.'
       }
     ];
 
@@ -265,13 +265,13 @@
 
       liveStrip.innerHTML = `
         <span>Row <strong>${s.row === 'A' ? 'N devices' : '2N devices'}</strong> (${s.stripStep})</span>
-        <span>η(N) <strong>${s.etaN}</strong> (330 / 500)</span>
-        <span class="${index === 5 ? 'is-warn' : ''}">η(2N) <strong>${index >= 3 ? '40.2% (165 / 410)' : '—'}</strong></span>
+        <span>f_compute(N) <strong>${s.etaN}</strong> (330 / 500)</span>
+        <span class="${index === 5 ? 'is-warn' : ''}">f_compute(2N) <strong>${index >= 3 ? '40.2% (165 / 410)' : '—'}</strong></span>
       `;
 
       summary.innerHTML = `
-        <div class="v2-fl-chip"><span>N-Device Compute Share η(N)</span><strong>${s.etaN} (330 / 500)</strong></div>
-        <div class="v2-fl-chip ${index === 5 ? 'is-warn' : ''}"><span>2N-Device Compute Share η(2N)</span><strong>${s.eta2N}</strong></div>
+        <div class="v2-fl-chip"><span>Compute-time fraction on N devices</span><strong>${s.etaN} (330 / 500)</strong></div>
+        <div class="v2-fl-chip ${index === 5 ? 'is-warn' : ''}"><span>Compute-time fraction on 2N devices</span><strong>${s.eta2N}</strong></div>
       `;
       equation.textContent = s.eq;
       root.dataset.step = String(index);
@@ -284,9 +284,9 @@
       layout: 'compact',
       title: 'Why does doubling the device count leave the 2N step well past half length?',
       intro:
-        'Compare the N-device and 2N-device timelines to see shrinking overlap cut fleet compute share from 66.0% to 40.2% and add 160 excess units.',
+        'Doubling the device count halves local computation. Communication and synchronization take longer, and less of the transfer overlaps computation.',
       scope:
-        'Illustrative strong-scaling Fleet Law decomposition T_step(N) = T_compute/N + T_comm(N) + T_sync(N) − T_overlap(N) matching the bar lengths in fleet-law-step.svg (N: 330 + 160 + 80 − 70 = 500 units, η = 66.0%; 2N: 165 + 200 + 90 − 45 = 410 units vs. 250 ideal, η = 40.2%, 1.22× speedup). Bar lengths are schematic, not measured hardware traces.',
+        'Illustrative strong-scaling Fleet Law decomposition T_step(N) = T_compute/N + T_comm(N) + T_sync(N) − T_overlap(N) matching the bar lengths in fleet-law-step.svg (N: 330 + 160 + 80 − 70 = 500 units, f_compute = 66.0%, 2N: 165 + 200 + 90 − 45 = 410 units vs. 250 ideal, f_compute = 40.2%, 1.22× speedup). Bar lengths are schematic, not measured hardware traces.',
       steps,
       render(i, { stage, details }) {
         if (!canvas.isConnected) stage.append(canvas, liveStrip);

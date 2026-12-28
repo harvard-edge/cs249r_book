@@ -49,7 +49,7 @@ def package(build, output, origin):
         require(chapter is not None, f'{key}: no successful owning chapter with the registered factory')
         text = (ROOT/entry['source']).read_text()
         # Normalization must be identical to the compiler, not a second regex.
-        require(hashlib.sha1(compiler.normalized_source(text).encode()).hexdigest() == entry['source_sha1'], f'{key}: stale source registry')
+        require(hashlib.sha1(compiler.reviewed_source(text).encode()).hexdigest() == entry['source_sha1'], f'{key}: stale source registry')
         built_source = subprocess.check_output(['git', 'show', summary['commit']+':'+entry['source']], cwd=ROOT, text=True)
         require(compiler.normalized_source(built_source) == compiler.normalized_source(text), f'{key}: chapter changed since build; rebuild before the study')
         soup = BeautifulSoup(chapter.read_text(), 'html.parser')

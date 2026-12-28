@@ -144,7 +144,7 @@ engine use this registry.
 ## Experimental API (may change in v0.5.0)
 
 These interfaces work today and are covered by the test suite, but may evolve in
-minor releases (`0.5.0`). Pin to `mlsysim ~= 0.4.0` (or `== 0.4.0` for exact value
+minor releases (`0.5.0`). Pin to `mlsysim ~= 0.4.0` (or `== 0.4.1` for exact value
 reproducibility) when building automated grading or CI pipelines against them.
 
 ### Individual Solver Classes
@@ -223,7 +223,7 @@ the README states.
 
 ## How to Protect Downstream Code
 
-1. **Pin the dependency:** `mlsysim ~= 0.4.0` (allows `0.4.x` patches, blocks `0.5.0`), or `mlsysim == 0.4.0` in course autograders that assert exact numerical outputs.
+1. **Pin the dependency:** `mlsysim ~= 0.4.0` (allows `0.4.x` patches, blocks `0.5.0`), or `mlsysim == 0.4.1` in course autograders that assert exact numerical outputs.
 2. **Use `Engine.solve()` as the primary single-node interface.** It is the most stable entry point.
 3. **Import domain solvers from `mlsysim.solvers`.** Keep solver imports explicit.
 4. **Run with warnings enabled** (`python3 -W default`) to catch deprecation notices early.

@@ -6,10 +6,14 @@ Subcommands:
     figures  — Extract figure list with labels, captions, and alt-text
                Use --with-pdf to merge LaTeX figure numbers and page numbers
                from a previous PDF build.
+    contracts — Print each chapter's contract blocks as Markdown, or with --json
+               as checked data for other tools
 """
 
 import argparse
+import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -82,7 +86,7 @@ class InfoCommand:
         parser.add_argument(
             "subcommand",
             nargs="?",
-            choices=["stats", "figures", "concepts", "concept-map", "outline", "headers", "acronyms"],
+            choices=["stats", "figures", "concepts", "concept-map", "contracts", "outline", "headers", "acronyms"],
             help="Subcommand to run",
         )
         parser.add_argument("--path", default=None, help="File or directory")
@@ -95,7 +99,7 @@ class InfoCommand:
             help="Output format for figures (default: text)",
         )
         parser.add_argument("--output", default=None, help="Write to file")
-        parser.add_argument("--json", action="store_true", help="JSON output (stats)")
+        parser.add_argument("--json", action="store_true", help="JSON output (stats, contracts)")
         parser.add_argument(
             "--by-chapter",
             action="store_true",
@@ -138,8 +142,8 @@ class InfoCommand:
             return self._run_concepts(root_arg, ns)
         elif ns.subcommand == "concept-map":
             return self._run_concept_map(root_arg, ns)
-        elif ns.subcommand == "outline":
-            return self._run_outline(root_arg, ns)
+        elif ns.subcommand in ("contracts", "outline"):  # "outline" is the earlier name
+            return self._run_contracts(root_arg, ns)
         elif ns.subcommand == "headers":
             return self._run_headers(root_arg, ns)
         elif ns.subcommand == "acronyms":
@@ -159,7 +163,7 @@ class InfoCommand:
         table.add_row("figures", "Extract figure list with labels, captions, and alt-text")
         table.add_row("concepts", "Extract key concepts (bold terms, definitions, headers)")
         table.add_row("concept-map", "Render a volume's ownership map from its *_concepts.yml contracts")
-        table.add_row("outline", "Print each chapter's outline from its contract blocks")
+        table.add_row("contracts", "Print what each chapter and section commits to (Markdown or --json)")
         table.add_row("headers", "List all section headers with levels")
         table.add_row("acronyms", "Find acronyms in parentheses (e.g., (CNN))")
         console.print(Panel(table, title="binder info <subcommand>", border_style="cyan"))
@@ -170,7 +174,7 @@ class InfoCommand:
         console.print("  [cyan]./binder/binder info figures --vol1 --with-pdf[/cyan]            [dim]# merge LaTeX fig numbers + pages[/dim]")
         console.print("  [cyan]./binder/binder info concepts --vol1[/cyan]")
         console.print("  [cyan]./binder/binder info concept-map --path books/vol3 --output vol3_map.md[/cyan]")
-        console.print("  [cyan]./binder/binder info outline --path books/vol1/08_training[/cyan]")
+        console.print("  [cyan]./binder/binder info contracts --path books/vol1/08_training[/cyan]")
         console.print("  [cyan]./binder/binder info headers --vol1[/cyan]")
         console.print("  [cyan]./binder/binder info acronyms --vol1[/cyan]")
         console.print()
@@ -501,22 +505,30 @@ class InfoCommand:
             print(text)
         return True
 
-    def _run_outline(self, root: Path | List[Path], ns) -> bool:
-        """Print the outline that each chapter's contract blocks state, as Markdown."""
-        from binder.cli.core.contract_blocks import read_outline, render_outline
+    def _run_contracts(self, root: Path | List[Path], ns) -> bool:
+        """Print what the chapters commit to, as Markdown, or with ``--json`` as data."""
+        from binder.topics.check import Page
+        from binder.topics.contracts.blocks import read_contract
+        from binder.topics.contracts.export import contract_markdown, volumes_data
 
         book = self.config_manager.book_dir
-        pages = []
-        for path in collect_qmd_files(root):
-            if not re.fullmatch(r"\d\d_.+", path.parent.name) or path.stem != path.parent.name:
-                continue
-            outline = read_outline(path.read_text(encoding="utf-8"))
-            if outline.blocks:
-                pages.append(render_outline(display_path(path, book), outline))
-        if not pages:
-            console.print("[yellow]No chapter with contract blocks found.[/yellow]")
-            return False
-        text = "\n".join(pages)
+        pages = [
+            Page(display_path(path, book), path.read_text(encoding="utf-8"), path)
+            for path in collect_qmd_files(root)
+            if re.fullmatch(r"\d\d_.+", path.parent.name) and path.stem == path.parent.name
+        ]
+        if ns.json:
+            volumes, problems = volumes_data(pages)
+            if problems:
+                print("\n".join(problems), file=sys.stderr)
+                return False
+            text = json.dumps({"volumes": volumes}, indent=2, ensure_ascii=False)
+        else:
+            contracts = [(page.path, read_contract(page.text)) for page in pages]
+            text = "\n".join(contract_markdown(path, found) for path, found in contracts if found.blocks)
+            if not text:
+                console.print("[yellow]No chapter with contract blocks found.[/yellow]")
+                return False
         if ns.output:
             Path(ns.output).write_text(text, encoding="utf-8")
             console.print(f"[green]Wrote {ns.output}[/green]")

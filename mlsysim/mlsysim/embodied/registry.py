@@ -131,6 +131,21 @@ class Manipulators(Registry):
         ),
     )
 
+    Franka_Research_3 = EmbodiedPlatform(
+        name="Franka Research 3",
+        archetype="Class 2: Manipulation",
+        mass=18.3 * ureg.kg,
+        payload_capacity=3.0 * ureg.kg,
+        max_torque=87.0 * (ureg.newton * ureg.meter),
+        dofs=7,
+        control_frequency=1000.0 * ureg.Hz,
+        cartesian_velocity_limit=2.0 * (ureg.meter / ureg.second),
+        metadata=Metadata(
+            provenance=pc.FRANKA_RESEARCH_3,
+            description="Franka Research 3 seven-axis arm; max_torque is the A1 to A4 joint limit.",
+        ),
+    )
+
     ALOHA_Bimanual = EmbodiedPlatform(
         name="ALOHA Bimanual Manipulator",
         archetype="Class 2: Manipulation",
