@@ -5,7 +5,7 @@ const spec = {
   "viewBox": "0 0 680 460",
   "asset": "checkpoint_consistent_cut.svg",
   "question": "When may a new checkpoint replace an earlier recovery cut?",
-  "intro": "Compare compatible and torn cuts to see why payload bytes at the checkpoint log position must become durable before manifest c1 replaces published cut c0.",
+  "intro": "Compare the two snapshot pairs to see why the runtime publishes c1 only after the matching record and workspace bytes are durable.",
   "scope": "Published checkpoint c0 is available while the runtime attempts to capture c1 at the checkpoint log position. Panel A pairs the record for revision r18 with workspace snapshot ws_r18. Panel B pairs it with the older workspace for revision r17. The log suffix records the intent and reservation for test_r18 before the crash.",
   "purpose": "Show referenced payload becoming durable before manifest publication, while an older recovery cut and unresolved obligations survive.",
   "guard": "A recovery cut must preserve compatible record and workspace payloads plus the retained suffix needed for replay. A torn pair is rejected. Replay folds recorded state; it neither repeats external effects nor settles an unknown tool outcome.",
@@ -377,7 +377,7 @@ const spec = {
             "c0 retained",
             "c1 selected for recovery",
             "matching boundary (verified)",
-            "Durable payload unpacked",
+            "Durable payload verified",
             "test_r18 intent and reservation in the suffix, not yet restored",
             "Unpack c1 base and fetch log suffix"
           ],
@@ -734,7 +734,7 @@ const spec = {
         },
         {
           "label": "Select a cut after a crash",
-          "description": "After the log records the intent and reservation for test_r18, the worker crashes before recording a result. The recovery supervisor ignores the uncommitted r18 staging files and selects the earlier published cut c0 at the bottom of Panel B together with its durable log suffix.",
+          "description": "After the log records the intent and reservation for test_r18, the worker crashes before recording a result. The recovery supervisor ignores the uncommitted staging files. It verifies the hashes and checks that the payload and suffix are available before selecting c0 for recovery.",
           "text": {
             "tornrecord": "Record for revision r18",
             "tornwork": "workspace r17",
@@ -837,7 +837,7 @@ const spec = {
         },
         {
           "label": "Retain the unresolved test obligation",
-          "description": "Folding the suffix from c0 reconstructs the exact in-doubt test_r18 entry and its locked budget reservation at the bottom of Panel A, keeping the obligation owned until endpoint evidence settles it.",
+          "description": "Folding the suffix from c0 reconstructs the exact in-doubt test_r18 entry and its locked budget reservation at the bottom of Panel A. The runtime keeps the test and its reservation under an assigned owner until it can settle both.",
           "text": {
             "tornrecord": "Record for revision r18",
             "tornwork": "workspace r17",

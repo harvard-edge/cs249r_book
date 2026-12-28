@@ -586,14 +586,14 @@ const spec = {
         "candidate": "selection pending",
         "revalidate": "revalidated h2",
         "build": "no candidate",
-        "checks": "c2 evidence stale",
+        "checks": "checks(c2) only",
         "cas": "CAS expects h2",
         "published": "not published",
         "loop": "head moved: return to step 1"
       },
       "values": [
         "None selected",
-        "c2 (stale evidence from h1)",
+        "c2 at h1 only",
         "h2 (captured for attempt 3)",
         "h2",
         "Gate 1 revalidated at h2",
@@ -757,7 +757,7 @@ const spec = {
     },
     {
       "label": "Publish only the checked candidate at the captured head",
-      "description": "At Gate 4, update-ref verifies that the target head still equals expected h2 while the publication guard confirms active authority and checks(c3), atomically advancing the shared target to c3 (published with evidence). The moved head cost a second revalidation, a new candidate, and a second run of the protected checks.",
+      "description": "The publication guard checks the grant, task status, dependencies, and evidence for c3. It holds the lock while update-ref compares the target with h2 and advances it to c3. The moved head cost a second revalidation, a new candidate, and a second run of the protected checks.",
       "text": {
         "shared": "shared target: c3",
         "interface": "interface revision h1",

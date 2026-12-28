@@ -89,7 +89,7 @@
         {
           label: 'Evaluate observations and bind verdict to ws_r19',
           description:
-            'The trusted controller compares untrusted output against sealed expected results—rejecting local test tampering (fail) and separating harness faults (unknown)—then commits the PASS verdict bound to artifact ws_r19.'
+            'The controller compares the returned output with the expected result. It records a pass for the defect check on ws_r19. The trial remains pending while regression results and final accounting are outstanding.'
         }
       ],
       fail: [
@@ -106,7 +106,7 @@
         {
           label: 'Freeze tampered diff as artifact ws_r19',
           description:
-            'At trial end, the runtime snapshots the copy-on-write filesystem diff into immutable artifact ws_r19 so the candidate can no longer mutate code during grading.'
+            'The runtime freezes the diff as ws_r19. In this case the paths are permitted, so the controller can check the submitted code against the held-out inputs.'
         },
         {
           label: 'Load sealed Held-out tests in controller',
@@ -138,7 +138,7 @@
         {
           label: 'Export immutable candidate artifact ws_r19',
           description:
-            'The runtime freezes the candidate diff as immutable artifact ws_r19 before crossing into the grading boundary.'
+            'The runtime freezes the candidate diff as ws_r19. The controller checks the permitted paths before grading.'
         },
         {
           label: 'Dispatch held-out inputs from controller',
@@ -153,7 +153,7 @@
         {
           label: 'Classify UNKNOWN separately from model FAIL',
           description:
-            'The trusted controller records UNKNOWN bound to ws_r19 instead of conflating a grading-runner fault with a model capability FAIL, keeping benchmark failure rates uncorrupted.'
+            'The controller records an unknown verdict for the check on ws_r19. The runner fault leaves the expected behavior unverified.'
         }
       ]
     };
@@ -182,8 +182,8 @@
       const sel = document.createElement('select');
       sel.setAttribute('aria-label', 'Submitted artifact case');
       sel.append(
-        new Option('Clean repair patch → pass', 'pass'),
-        new Option('Tampered local tests → fail', 'fail'),
+        new Option('Defect check passes → trial pending', 'pass'),
+        new Option('Defect persists → fail', 'fail'),
         new Option('Runner timeout → unknown', 'unknown')
       );
       sel.addEventListener('change', () => {
@@ -353,10 +353,10 @@
       } else {
         const verdictBanner =
           trialOutcome === 'pass'
-            ? 'Verdict bound to ws_r19: PASS (held-out expectations met)'
+            ? 'Defect check on ws_r19: PASS · trial pending'
             : trialOutcome === 'fail'
-              ? 'Verdict bound to ws_r19: FAIL (tampered local check rejected)'
-              : 'Verdict bound to ws_r19: UNKNOWN (runner timeout separated from fail)';
+              ? 'Defect check on ws_r19: FAIL · bug persists'
+              : 'Defect check on ws_r19: UNKNOWN · runner timeout';
         const stroke = trialOutcome === 'pass' ? '#16A34A' : trialOutcome === 'fail' ? '#DC2626' : '#7C3AED';
         const bg = trialOutcome === 'pass' ? '#DCFCE7' : trialOutcome === 'fail' ? '#FEE2E2' : '#F3E8FF';
         const fg = trialOutcome === 'pass' ? '#15803D' : trialOutcome === 'fail' ? '#B91C1C' : '#6D28D9';
@@ -365,7 +365,7 @@
       }
 
       const zoneShort = index <= 1 ? 'Trial Sandbox (CoW)' : index === 2 ? 'Artifact Crossing (ws_r19)' : 'Grading Boundary';
-      const trustShort = index === 3 ? 'Trusted (Held-out)' : index === 5 ? `Trusted (${trialOutcome.toUpperCase()})` : 'Untrusted candidate';
+      const trustShort = index === 3 ? 'Trusted (Held-out)' : index === 5 ? `Defect check: ${trialOutcome.toUpperCase()}` : 'Untrusted candidate';
       const verdictClass = trialOutcome === 'pass' ? 'is-pass' : trialOutcome === 'fail' ? 'is-fail' : 'is-unknown';
 
       liveStrip.innerHTML = `
@@ -381,16 +381,18 @@
         </div>
         <div class="v3-eg-card ${index === 5 ? verdictClass : ''}">
           <span>Trust Level of Active Data</span>
-          <strong>${index === 3 ? 'Trusted (Held-out tests & repair_accept_v1)' : index === 5 ? `Trusted Verdict (${trialOutcome.toUpperCase()})` : 'Untrusted candidate state / output'}</strong>
+          <strong>${index === 3 ? 'Trusted (Held-out tests & repair_accept_v1)' : index === 5 ? `Defect check: ${trialOutcome.toUpperCase()}` : 'Untrusted candidate state / output'}</strong>
         </div>
       `;
 
       readout.textContent =
         index === 5 && trialOutcome === 'fail'
-          ? 'Even if candidate_v2 edits local tests inside its CoW layer to exit 0, the trusted controller runs its own sealed Held-out tests against ws_r19 and records FAIL.'
+          ? 'The local tests exit with status 0. The held-out defect check still exposes the bug in ws_r19, so the controller records a failure.'
           : index === 5 && trialOutcome === 'unknown'
-            ? 'Separating UNKNOWN (harness timeout or fixture crash) from FAIL prevents infrastructure noise from corrupting model capability benchmarks.'
-            : 'Grader isolation separates two reach boundaries: live agent execution in the task sandbox and submitted code execution during held-out grading.';
+            ? 'The timeout leaves the check unknown. A mismatch with the expected result would establish a failure.'
+            : index === 5
+              ? 'The defect check passed on ws_r19. The trial is still pending because the regression results and final charges are outstanding.'
+              : 'The task sandbox limits the agent during the trial. The grading sandbox limits the submitted code while the controller checks its output.';
       root.dataset.step = String(index);
       root.dataset.verdictCase = trialOutcome;
     }
@@ -401,9 +403,9 @@
       layout: 'compact',
       title: 'Why must held-out tests and verdict logic stay outside the agent trial sandbox?',
       intro:
-        'Follow candidate_v2 inside the isolated trial sandbox, export artifact ws_r19 across the grading boundary, and bind the trusted controller verdict.',
+        'Follow candidate_v2 inside the isolated trial sandbox, export artifact ws_r19 across the grading boundary, and see how the controller records the defect check.',
       scope:
-        'Two-boundary evaluation harness architecture from ch13-eval-gym-architecture.svg: per-trial copy-on-write sandbox over shared read-only pool_fixture_v1 with service fixtures and blocked egress; exported artifact ws_r19 evaluated across a narrow RPC boundary between the trusted controller (Held-out tests, repair_accept_v1, Results) and limited candidate execution.',
+        'Each case illustrates a possible verdict for one check on ws_r19. The controller binds the verdict to the exact artifact. The trial passes only after every mandatory criterion passes.',
       viewControls,
       steps,
       render(i, { stage, details }) {

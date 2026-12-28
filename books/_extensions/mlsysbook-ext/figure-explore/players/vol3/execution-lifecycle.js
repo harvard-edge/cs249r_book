@@ -36,11 +36,11 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   },
   {
     "label": "Pause in Wait without exiting",
-    "description": "If the revised edit needs human approval, phase 3 pauses before dispatch. Phase 6 can also wait for a background job. In either case the runtime resumes when the decision or result arrives."
+    "description": "If the revised edit needs human approval, phase 3 pauses before dispatch. Phase 6 can also wait for a background job. The decision or result returns control to the phase that paused."
   },
   {
     "label": "Case A: Accept a verified repair",
-    "description": "In this case the required regression test passes. Phase 5 records the result, and phase 6 accepts the repair because that evidence meets the completion contract."
+    "description": "The sealed tests pass and the reviewer approves the patch. Phase 5 records both results. Phase 6 accepts the repair because the evidence meets the contract."
   },
   {
     "label": "Case B: Stop with the repair unresolved",
@@ -104,8 +104,8 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   'Phases 3 → 4 → 5: Runtime authorizes → Tool executes → Runtime logs outcome (timeout = unknown)',
   'Phase 3 → 5 exception: Rejected proposal skips Phase 4 completely; error recorded as observation',
   'Phases 5 → 6 → 1: Rejection recorded → repair still open → feedback included in next context',
-  'Wait detour: Needs approval / async job pauses turn in Wait (resumes; not a terminal exit)',
-  'Case A · Required test passed → completion contract met → accept repair',
+  'Wait · Approval decision → phase 3. Background job result → phase 6.',
+  'Case A · Sealed tests passed → Reviewer approved the patch → Accept repair',
   'Case B · Phase 5 records an unknown outcome → Budget expires without evidence that meets the contract → Phase 6 stops with the repair unresolved'
  ];
  function paint(from,to,p){
@@ -124,7 +124,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   tag.setAttribute('fill',cols[idx]);
   showStatus();
   readout.textContent=readouts[idx];
-  invariant.textContent='Tool execution in phase 4 requires runtime authorization in phase 3. The runtime records evidence in phase 5. In phase 6, it can accept the repair only if evidence independent of the model’s report meets the contract.';
+  invariant.textContent='Tool execution in phase 4 requires runtime authorization in phase 3. The runtime records evidence in phase 5. In phase 6, it can accept the repair only if the sealed tests pass and the reviewer approves the patch.';
   root.dataset.values=JSON.stringify({step:idx,phase_count:6,tool_touched:idx===1});
  }
 

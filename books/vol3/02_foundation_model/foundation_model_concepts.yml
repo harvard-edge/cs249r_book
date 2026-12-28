@@ -17,17 +17,15 @@ concept_map:
     - Autoregressive factorization
     - First-token latency accounting
   claims:
-    Proposal boundary: 'Model output is a proposal with zero ambient authority: the runtime validates, authorizes,
-      executes, and returns the observation, so a tool request is never an effect and a model claim is never an
-      observation.'
-    Token-measured admission: A request is admitted only if its fully serialized wire payload, counted with the
-      target model's own tokenizer, satisfies S <= S_max - K_max, and hidden reasoning tokens debit the same output
-      headroom.
-    Sampling shapes candidates, not correctness: Temperature, top-k, and top-p reshape which candidates appear but
-      none makes a likely token a correct one, so sampling settings are chosen by measured task pass rates.
-    Recorded calls replay, served calls do not: Reduction order and serving-path changes flip contested argmax choices
-      even at temperature zero, so the runtime logs model revision, serving configuration, and sampling settings
-      with every call and replays recorded responses when behavior must be reproduced.
+    Proposal boundary: Model output is a proposal with no authority of its own, so the runtime checks the call, authorizes
+      any effect, and records the result.
+    Token-measured admission: The runtime reserves room for the full reply allowance only after the runtime counts everything the
+      target model will receive, including hidden reasoning in the output count.
+    Sampling shapes candidates, not correctness: Temperature changes token probabilities and truncation filters change which candidates reach the
+      runtime, so engineers judge sampling settings by task pass rates.
+    Recorded calls replay, served calls do not: Even at temperature zero a change in reduction order can flip a close choice, so the runtime records
+      the model revision, serving settings, and response and replays the response when an exact match
+      is required.
     Invocation contract: Every call is a request record plus a normalized status envelope, and only a COMPLETED
       reply enters the candidate path, so a truncated prefix that parses is quarantined and a local deadline expiry
       leaves the remote outcome unknown.
@@ -35,12 +33,11 @@ concept_map:
       Bayes’ rule gives the residual defect share among candidates that pass a fallible checker.'
     Output-bound call latency: In the reference model, arithmetic limits long-prompt prefill and weight bandwidth limits unbatched
       decode, so output length can dominate call latency.
-    Quadratic resend and prefix reuse: Re-sending an append-only history submits H*S0 + Delta*H(H-1)/2 prompt tokens,
-      compatible prefix reuse cuts fresh prefill to S0 + (H-1)*Delta, and latency, work, and billed dollars remain
-      separate accounts.
-    Grammar-constrained decoding: 'A per-state logit mask guarantees the enforced syntax only when generation ends in an accepting
-      parser state, and a schema that requires a missing value can force guessing unless it allows an
-      explicit unknown or error response.'
+    Quadratic resend and prefix reuse: For an append-only prompt with H calls, initial length S0, and a fixed increment Δ, resending the
+      history costs H·S0 + Δ·H(H−1)/2 input tokens, while exact prefix reuse without retaining
+      decoded state reduces fresh prefill to S0 + (H−1)·Δ.
+    Grammar-constrained decoding: A grammar mask guarantees only the supported syntax when generation completes in an accepting state,
+      and allowing an unknown value gives the model a way to avoid guessing.
     Interface choice under matched budgets: Representation granularity, serialization, and constraint mechanism
       are independent interface axes judged on accepted outcomes under matched budgets, with a deadline acting as
       an admission filter and every initiated trial kept in the denominator.
@@ -121,13 +118,11 @@ concept_map:
       evidence:
       - chapter: 02_foundation_model
         concept: Proposal boundary
-        quote: 'Model output is a proposal with zero ambient authority: the runtime validates, authorizes, executes,
-          and returns the observation, so a tool request is never an effect and a model claim is never an observation.'
+        quote: Model output is a proposal with no authority of its own
       - chapter: 07_tool_calling
         concept: Complete mediation
-        quote: 'Every proposed call, including a read, passes the host''s deterministic validation and
-          authorization checks, each endpoint independently enforces access to its resources, and the
-          runtime tracks outcomes and shapes observations.'
+        quote: The runtime dispatches a proposed call only after checking it against the admitted tool's
+          interface, the task's current grants, and resource limits
     - source: Token-measured admission
       predicate: bounds the available
       target:
@@ -139,13 +134,11 @@ concept_map:
       evidence:
       - chapter: 02_foundation_model
         concept: Token-measured admission
-        quote: A request is admitted only if its fully serialized wire payload, counted with the target model's
-          own tokenizer, satisfies S <= S_max - K_max, and hidden reasoning tokens debit the same output headroom.
+        quote: room for the full reply allowance only after the runtime counts everything the target model will
+          receive
       - chapter: 04_context_engineering
         concept: Working-set partition
-        quote: Before each call the runtime selects a bounded working set and splits the input allowance S_max
-          - K_max among instructions, tool declarations, task state, and observations, and appended observations
-          are the term that grows and displaces task state.
+        quote: The runtime selects a bounded working set for one concrete step
     - source: Sampling shapes candidates, not correctness
       predicate: must be assessed against
       target:
@@ -157,13 +150,11 @@ concept_map:
       evidence:
       - chapter: 02_foundation_model
         concept: Sampling shapes candidates, not correctness
-        quote: Temperature, top-k, and top-p reshape which candidates appear but none makes a likely token a
-          correct one, so sampling settings are chosen by measured task pass rates.
+        quote: change which candidates reach the runtime
       - chapter: 13_evaluation
         concept: Task acceptance contract
-        quote: A trial is credited as an accepted task only when evidence on the exact candidate bytes satisfies
-          its declared outcome, process, resource, and residual-duty criteria, and every verdict is pass, fail,
-          pending, or unknown, with no default to pass.
+        quote: the available evidence satisfies its declared outcome, process, resource, and residual-duty
+          criteria at the required evidence level.
   learner_graph:
     schema_version: 1
     field_example:
@@ -204,7 +195,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-foundation-model-proposals-observations
-        quote: 'Following the tool-call branch of @fig-vol3-model-call-surface turns that returned `read_file` proposal into an observation without trusting its text. Because the payload could still carry a traversal string like `../../etc/passwd` or a malformed argument, the runtime first checks structural conformance\index{Argument schema!pre-dispatch validation}, confirming that the proposed arguments match the declared schema (for example, that `path` is a string rather than an array). Next, it checks the arguments against the task''s permission grant\index{Grant!tool argument authorization}: advertising `read_file` lets the model propose file reads, but grants no right to read arbitrary paths. The runtime verifies that `src/pool.py` resolves inside the allowed workspace rather than escaping to host files through directory traversal. Once authorized, the tool runs outside the model call, inside an isolated sandbox or container with its own timeout.'
+        quote: The runtime checks the arguments and permission for the path before running the tool.
     - id: vol3.field.observation.working-context
       source: vol3.observation
       predicate: feeds
@@ -214,7 +205,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-foundation-model-proposals-observations
-        quote: 'After the tool finishes, the runtime records what happened and builds the next prompt. It appends the model''s `assistant` proposal paired with a `tool` message carrying the observation\index{Observation!pairing with tool proposals} (here, the bounded file excerpt). That observation reports the actual outcome, including a missing file or a permission denial, and notes when the output was truncated; @sec-vol3-tool-calling-round-trip develops how the runtime matches each result to the call it answers, records errors, and marks truncation.'
+        quote: It appends the model's `assistant` proposal paired with a `tool` message carrying the observation
     - id: vol3.field.grammar.proposal
       source: vol3.grammar
       predicate: restricts the structure of
@@ -226,7 +217,8 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-foundation-model-structural-guarantee-scope
-        quote: "Grammar masking moves into generation those structural constraints in the first row of @tbl-verification-layers that its compiler supports, and leaves every other row where it was. A masked `{\"path\":\"src/pool.py\"}` still names a file that may not exist or may lie outside the grant, because the mask operates strictly on the textual representation and never queries repository state or security policy. Property by property, the mask's own reach is narrow (@tbl-vol3-verification-dimensions)."
+        quote: the mask operates strictly on the textual representation and never queries repository state or
+          security policy.
     - id: vol3.field.grammar.mediation
       source: vol3.grammar
       predicate: does not replace
@@ -236,5 +228,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-vol3-foundation-model-structural-guarantee-scope
-        quote: "Grammar masking moves into generation those structural constraints in the first row of @tbl-verification-layers that its compiler supports, and leaves every other row where it was. A masked `{\"path\":\"src/pool.py\"}` still names a file that may not exist or may lie outside the grant, because the mask operates strictly on the textual representation and never queries repository state or security policy. Property by property, the mask's own reach is narrow (@tbl-vol3-verification-dimensions)."
+        quote: A masked `{"path":"src/pool.py"}` still names a file that may not exist or may lie outside the
+          grant
     maps: []
