@@ -1964,7 +1964,7 @@ Each algorithm in @tbl-coreset-comparison spends computation on scoring to reduc
 | **GraNd**      | $\mathcal{O}(\EpochCount \times \DatasetSize)$                              | Yes (few epochs)      | Decision boundaries   | Requires proxy training   |
 | **EL2N**       | $\mathcal{O}(\EpochCount \times \DatasetSize)$                              | Yes (few epochs)      | Error-based scoring   | Can rank noise as hard    |
 | **Forgetting** | $\mathcal{O}(\EpochCount \times \DatasetSize)$                              | Yes (many epochs)     | Hard examples         | Expensive to compute      |
-: **Coreset Selection Algorithm Comparison**: $\DatasetSize =$ dataset size, $\CoresetBudget=$ coreset size. The first factor in $\mathcal{O}(\EpochCount \times \DatasetSize)$ counts the training epochs run to obtain the scores. This order omits the work per example, which includes a backward pass when GraNd scores a sample but only a forward pass when EL2N does. Geometry-based and training-dynamics methods optimize different proxies, so their quality ranking depends on the dataset, representation, target model, and scoring budget. {#tbl-coreset-comparison .striped .hover tbl-colwidths="[10,20,20,25,25]"}
+: **Coreset Selection Algorithm Comparison**: $\DatasetSize =$ dataset size, $\CoresetBudget=$ coreset size. $\CenterCount$-Center costs $\mathcal{O}(\DatasetSize^2)$ when it first computes the distance between every pair of points, and $\mathcal{O}(\DatasetSize \CoresetBudget)$ when it measures distances only to each center as it is picked. The first factor in $\mathcal{O}(\EpochCount \times \DatasetSize)$ counts the training epochs run to obtain the scores. This order omits the work per example, which includes a backward pass when GraNd scores a sample but only a forward pass when EL2N does. Geometry-based and training-dynamics methods optimize different proxies, so their quality ranking depends on the dataset, representation, target model, and scoring budget. {#tbl-coreset-comparison .striped .hover tbl-colwidths="[10,20,20,25,25]"}
 
 EL2N with a small proxy model\index{Proxy model!practical workflow} offers a practical balance between scoring cost and selection quality when no pretrained scorer is on hand. The workflow trains a lightweight proxy for a few epochs, computes EL2N scores, and selects a subset subject to coverage and quality checks. The proxy's training epochs count as selection overhead alongside the scoring pass, and validation must then establish whether the resulting subset preserves target accuracy.
 
@@ -3104,22 +3104,17 @@ The curves in @fig-domain-gap show how the distribution of a feature across all 
     ytick=\empty,
     ylabel style={font=\footnotesize\sffamily},
     xlabel style={font=\footnotesize\sffamily},
-   % legend style={at={(0.98,0.98)}, anchor=north east, font=\footnotesize\sffamily, draw=none},
-legend style={at={(0.86,0.94)}, anchor=north},
-  legend cell align=left,
-  legend style={fill=BrownL!30,draw=BrownLine,row sep=1.15pt,
-  font=\fontsize{7pt}{7}\selectfont\sffamily},
     clip=false
 ]
     % Synthetic data distribution (centered at 0)
     \addplot[line width=1.25pt, blue, domain=-3:4, samples=100, fill=blue!20, fill opacity=0.5]
         {0.4*exp(-0.5*(x)^2)};
-    \addlegendentry{Synthetic}
+    \node[blue, font=\footnotesize\sffamily, anchor=east, inner sep=1pt] at (axis cs: -0.75, 0.35) {Synthetic data};
 
     % Real data distribution (centered at 3, slightly different shape)
     \addplot[line width=1.25pt, orange, domain=0:7, samples=100, fill=orange!20, fill opacity=0.5]
         {0.35*exp(-0.4*(x-3)^2)};
-    \addlegendentry{Real}
+    \node[orange!80!black, font=\footnotesize\sffamily, anchor=west, inner sep=1pt] at (axis cs: 3.9, 0.31) {Real data};
 
     % Decision boundary learned from synthetic
     \draw[thick, dashed, red] (axis cs: 1.5, 0) -- (axis cs: 1.5, 0.56);
@@ -3889,7 +3884,7 @@ class ResNetEpochOnH100:
     saving_over_score_mult_str = fmt_multiple(round(saving_over_score), precision=0)
 ```
 
-::: {#fig-data-selection-resnet-data-path data-explore="original-v1-data-selection-resnet-data-path" data-explore-key="vol1:fig-data-selection-resnet-data-path" fig-env="figure" fig-pos="htb" fig-cap="**ResNet-50 Data Path on One H100**: One ImageNet epoch crosses four stages: local storage, host decoding and augmentation, the PCIe link, and the accelerator. Loads under each stage are per full epoch at the compute-bound rate; notes above each stage name the lever that acts there. A materialized coreset that keeps half of the images halves the storage read and the arithmetic, stream-and-discard filtering halves the arithmetic but not the storage read, offline distillation targets add bytes to every stage before the accelerator, and a single scoring pass adds one forward pass, equivalent to one third of the arithmetic in a training epoch. The host stage, outlined in red, must decode and augment every image at the accelerator's rate; data echoing, which trains on each prepared batch more than once, reuses that host work." fig-alt="Four boxes left to right labeled local NVMe storage, host CPUs decode and augment, PCIe link, and H100 accelerator, joined by arrows. Under each box is its per-epoch load in bytes, images per second, or floating-point operations with time and energy. The host box has a thick red outline and a red note that it must keep pace with the accelerator. Above each box a colored note names the selection lever that acts on that stage."}
+::: {#fig-data-selection-resnet-data-path data-explore="original-v1-data-selection-resnet-data-path" data-explore-key="vol1:fig-data-selection-resnet-data-path" fig-env="figure" fig-pos="htb" fig-cap="**ResNet-50 Data Path on One H100**: One ImageNet epoch crosses four stages: local storage, host decoding and augmentation, the PCIe link, and the accelerator. The load under the host is the rate it must sustain to keep the accelerator busy. The other loads are totals for one full epoch at the compute-bound rate. Notes above each stage name the lever that acts there. A materialized coreset that keeps half of the images halves the storage read and the arithmetic, stream-and-discard filtering halves the arithmetic but not the storage read, offline distillation targets add bytes to every stage before the accelerator, and a single scoring pass adds one forward pass, equivalent to one third of the arithmetic in a training epoch. The host stage, outlined in red, must decode and augment every image at the accelerator's rate; data echoing, which trains on each prepared batch more than once, reuses that host work." fig-alt="Four boxes left to right labeled local NVMe storage, host CPUs decode and augment, PCIe link, and H100 accelerator, joined by arrows. Under the storage and PCIe boxes are bytes and seconds per epoch, under the host box is a required rate in images per second, and under the accelerator box are floating-point operations, seconds, and energy per epoch. The host box has a thick red outline and a red note that it must keep pace with the accelerator. Above each box a colored note names the selection lever that acts on that stage."}
 
 ```{python}
 #| echo: false
@@ -4064,7 +4059,7 @@ class SelectionFootprint:
 | **Lever (lighthouse)**                         | **Memory or storage it adds**                                                  | **Compute or I/O it adds**                                                                                                                   | **Work it removes**                                                                                                                                                           |
 |:-----------------------------------------------|:-------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **MinHash deduplication (GPT-2, WebText)**     | `{python} GPT2Deduplication.signature_gb_str` of signatures in host memory     | One `{python} GPT2DataWall.corpus_gb_str` read (`{python} GPT2Deduplication.read_time_str`) plus host hashing                                | `{python} GPT2Deduplication.dup_low_pct_table_str` to `{python} GPT2Deduplication.dup_high_pct_table_str` of tokens processed (assumed from duplicate rates in other corpora) |
-| **EL2N coreset scoring (ResNet-50, ImageNet)** | One score per image (`{python} SelectionFootprint.score_store_str`)            | One forward pass over the pool (`{python} ResNetEpochOnH100.score_time_str`, `{python} ResNetEpochOnH100.score_energy_str`)                  | Half of every epoch (`{python} ResNetEpochOnH100.pruned_time_str`, `{python} ResNetEpochOnH100.pruned_energy_str`)                                                            |
+| **EL2N coreset scoring (ResNet-50, ImageNet)** | One score per image (`{python} SelectionFootprint.score_store_str`)            | One forward pass over the pool (`{python} ResNetEpochOnH100.score_time_str`, `{python} ResNetEpochOnH100.score_energy_str`)                  | Half of each epoch's accelerator work (`{python} ResNetEpochOnH100.pruned_time_str`, `{python} ResNetEpochOnH100.pruned_energy_str`)                                          |
 | **Coreset materialization**                    | A `{python} SelectionFootprint.materialized_str` repacked subset, written once | One read and one partial write of the archive                                                                                                | Half of every later epoch's storage read                                                                                                                                      |
 | **Stream-and-discard filtering**               | None                                                                           | No added read; the full `{python} ResNetEpochOnH100.storage_gb_str` read remains every epoch (`{python} ResNetEpochOnH100.storage_time_str`) | Accelerator work, and host decoding when the filter runs before the decoder; storage traffic unchanged                                                                        |
 
@@ -4395,7 +4390,7 @@ In a basic data-parallel layout, each worker processes a distinct shard and mode
 | **Technique**           | **Single-Process Assumption**   | **Distributed Challenge**                      |
 |:------------------------|:--------------------------------|:-----------------------------------------------|
 | **Coreset Selection**   | Global view of dataset          | Each worker sees only its shard                |
-| **Active Learning**     | Centralized uncertainty scoring | Scoring requires model synchronization         |
+| **Active Learning**     | Centralized uncertainty scoring | Workers may score with different checkpoints   |
 | **Curriculum Learning** | Global difficulty ordering      | Workers may have different "hardest" samples   |
 | **Deduplication**       | One shared duplicate map        | Shard-local hashes miss cross-shard duplicates |
 
@@ -4721,12 +4716,12 @@ For a single run, $\TrainingRunCount= 1$. The per-run savings are what the team 
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Technique**         | **Investment (Cost)**                                  | **Savings (Benefit)**                                        |
-|:----------------------|:-------------------------------------------------------|:-------------------------------------------------------------|
-| **Deduplication**     | One-time compute for hashing + infrastructure          | Reduced storage and repeated-sample processing               |
-| **Coreset Selection** | Proxy model training + selection compute               | Fewer retained samples if target quality and coverage hold   |
-| **Active Learning**   | Pool scoring, labeling delays, and repeated retraining | Lower labeling demand when query selection transfers         |
-| **Data Augmentation** | CPU/GPU cycles for transforms                          | Effective dataset size increase without new data acquisition |
+| **Technique**         | **Costs**                                              | **Possible Savings**                                      |
+|:----------------------|:-------------------------------------------------------|:----------------------------------------------------------|
+| **Deduplication**     | One-time compute for hashing + infrastructure          | Reduced storage and repeated-sample processing            |
+| **Coreset Selection** | Proxy model training + selection compute               | Less training per run if target quality and coverage hold |
+| **Active Learning**   | Pool scoring, labeling delays, and repeated retraining | Lower labeling demand when query selection transfers      |
+| **Data Augmentation** | CPU/GPU cycles for transforms                          | Less data to collect and label if target quality holds    |
 
 : **ROI Profiles for Data Selection Techniques**: The table identifies costs and possible savings. No technique guarantees positive ROI. A training-time claim must satisfy the selection inequality. Labeling savings or reusable data investments require their corresponding total-cost comparison at target quality. {#tbl-roi-profiles .striped .hover tbl-colwidths="[18,39,43]"}
 
@@ -5089,7 +5084,7 @@ The GPT-2 XL row describes what sets the pace of training. A repeated token cost
 
 The GPT-2 XL team would start on the compute-cost branch of @fig-technique-decision-tree to shorten a run. If controlled sweeps show a shortage of useful text, the team first looks for fresh examples. When collection is impractical, the team can use the data-scarcity branch. A teacher can supply richer targets for inputs the team already has. If the pool lacks a case altogether, the team needs new inputs, which a generator or simulator can supply. The team tests the result on independently labeled cases from deployment.
 
-::: {#fig-technique-decision-tree fig-pos="htb" fig-cap="**Data Selection Decision Tree**: The tree begins with the primary bottleneck (labeling cost, compute cost, or data scarcity) and narrows each branch using available pools, oracles, redundancy, teachers, or simulators. The leaves identify candidates. The pool question concerns pretraining for reuse across tasks, so a team labeling data for one task starts at the oracle question, whatever the size of its pool. Semi-supervised learning also needs a labeled seed and unlabeled data from the same distribution. The data-scarcity branch assumes that collecting fresh examples is impractical. Missing inputs call for synthetic generation. Distillation requires existing inputs and a teacher." fig-alt="Decision tree rooted at Primary bottleneck, with branches for labeling cost, compute cost, and data scarcity. For labeling cost, a very large unlabeled pool leads to self-supervised learning. Otherwise, oracle availability determines whether to use active or semi-supervised learning. The compute cost branch leads directly to a redundancy test for deduplication plus coreset selection or curriculum learning. For data scarcity, missing inputs lead to synthetic generation. With the needed inputs and a teacher, the team tries knowledge distillation. Without a teacher, it tries synthetic generation if a simulator is available and data augmentation otherwise. Collection of fresh examples lies outside the tree."}
+::: {#fig-technique-decision-tree fig-pos="htb" fig-cap="**Data Selection Decision Tree**: The tree begins with the primary bottleneck (labeling cost, compute cost, or data scarcity) and narrows each branch using available pools, oracles, redundancy, teachers, or simulators. The leaves identify candidates. The pool question concerns pretraining on unlabeled data for reuse across tasks, so a team labeling data for one task starts at the oracle question, whatever the size of its pool. Semi-supervised learning also needs a labeled seed and unlabeled data from the same distribution. The data-scarcity branch assumes that collecting fresh examples is impractical. Missing inputs call for synthetic generation. Distillation requires existing inputs and a teacher." fig-alt="Decision tree rooted at Primary bottleneck, with branches for labeling cost, compute cost, and data scarcity. For labeling cost, a large unlabeled pool that will serve many tasks leads to self-supervised learning. Otherwise, oracle availability determines whether to use active or semi-supervised learning. The compute cost branch leads directly to a redundancy test for deduplication plus coreset selection or curriculum learning. For data scarcity, missing inputs lead to synthetic generation. With the needed inputs and a teacher, the team tries knowledge distillation. Without a teacher, it tries synthetic generation if a simulator is available and data augmentation otherwise. Collection of fresh examples lies outside the tree."}
 ```{.tikz}
 \begin{tikzpicture}[font=\fontsize{10.2pt}{11.5pt}\selectfont\sffamily]
   \tikzset{
@@ -5112,7 +5107,7 @@ The GPT-2 XL team would start on the compute-cost branch of @fig-technique-decis
 % Root
 \node[Decision] (D1) {Primary\\bottleneck?};
 % Left
-\node[Decision, minimum width=36mm, below left= 17mm and 31mm of D1] (D2) {Very large\\unlabeled pool?};
+\node[Decision, minimum width=36mm, below left= 17mm and 31mm of D1] (D2) {Large pool,\\many tasks?};
 \node[Decision, below = \be of D2] (D3) {Oracle\\available?};
 \node[Leaf, left=12mm of D2] (B1){Self-\\Supervised};
 \node[Leaf, below=7mm of D3] (B2){Active\\Learning};

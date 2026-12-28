@@ -3465,11 +3465,11 @@ class RNNUnfoldingStep:
 % ------------------------------------------------------------
   \node[single arrow, draw=none, fill=cyan!50, anchor=west,
     minimum width = 20pt, single arrow head extend=3pt,
-    minimum height=7mm](AR)at($(A)+(0.1,0)$){\small unfold};
+    minimum height=7mm](AR)at($(A)+(0.5,0)$){\small unfold};
 % ------------------------------------------------------------
-% Connection from unfold arrow to the first temporal state
+% Incoming recurrent connection from earlier time steps
 % ------------------------------------------------------------
-  \draw[Line,-{Latex[length=3.0mm]},shorten >=6.96mm] (AR)--node[fill=white,pos=0.3,inner sep=0.5pt]{$\mathbf{W}_{\text{hh}}$}(2ball-2);
+  \draw[Line,-{Latex[length=3.0mm]},shorten >=6.96mm] ([xshift=-2.4cm]2ball-2)--node[fill=white,pos=0.33,inner sep=0.5pt]{$\mathbf{W}_{\text{hh}}$}(2ball-2);
 \end{tikzpicture}
 ```
 
@@ -3826,9 +3826,9 @@ In "the trophy did not fit in the suitcase because it was too big," the word "it
   % Left column — Source tokens and their color intensities
   % ----------------------------------------------------------
   \foreach \i/\clr/\txt in {
-    1/cyan!35/The\_, 2/cyan!50/student\_, 3/cyan!30/did\_, 4/cyan!35/not\_,
-    5/cyan!50/finish\_, 6/cyan!20/all\_, 7/cyan!20/the\_, 8/cyan!40/homework\_,
-    9/cyan!10/because\_, 10/cyan!30/they\_, 11/cyan!30/were\_, 12/cyan!20/tired\_
+    1/cyan!35/The, 2/cyan!50/student, 3/cyan!30/did, 4/cyan!35/not,
+    5/cyan!50/finish, 6/cyan!20/all, 7/cyan!20/the, 8/cyan!40/homework,
+    9/cyan!10/because, 10/cyan!30/they, 11/cyan!30/were, 12/cyan!20/tired.
   } {
     \node[token,fill=\clr,align=right] (T\i l) at (0,-\i*0.62) {\txt};
   }
@@ -3837,9 +3837,9 @@ In "the trophy did not fit in the suitcase because it was too big," the word "it
   % Right column — Repeated tokens
   % ----------------------------------------------------------
   \foreach \i/\txt in {
-    1/The\_, 2/student\_, 3/did\_, 4/not\_,
-    5/finish\_, 6/all\_, 7/the\_, 8/homework\_, 9/because\_,
-    10/they\_, 11/were\_, 12/tired\_
+    1/The, 2/student, 3/did, 4/not,
+    5/finish, 6/all, 7/the, 8/homework, 9/because,
+    10/they, 11/were, 12/tired.
   } {
     \node[token,fill=white,align=left] (T\i r) at ($(T\i l) + (6.5cm, 0)$) {\txt};
   }
@@ -3847,7 +3847,7 @@ In "the trophy did not fit in the suitcase because it was too big," the word "it
   % ----------------------------------------------------------
   % Highlight the query token "they" in the right column
   % ----------------------------------------------------------
-  \path (T10l) ++(65mm, 0) node[token, highlight] (T10r) {they\_};
+  \path (T10l) ++(65mm, 0) node[token, highlight] (T10r) {they};
 
   % ----------------------------------------------------------
   % Main attention links to selected source tokens
@@ -6374,12 +6374,12 @@ A model's cost signature describes what it stores, how much arithmetic it perfor
 
 These counts give a lower bound on the time a step takes. In a dense layer, the accelerator can multiply one block of weights by the inputs while it fetches the next block. Dividing the FLOPs by peak throughput gives the shortest possible compute time. Dividing the bytes moved by bandwidth gives the shortest possible transfer time. Even if the two jobs overlap completely, the step must last long enough to finish both, so the longer of the two times is the bound. If the processor must finish the transfer before it can start the arithmetic, the times add. Launch delays can lengthen the step further.
 
-| **Building block**                                             | **Weights**                                                                       | **Multiply-accumulates per example**                                                                                                                             | **Bytes that move or stay resident**                                                                                                                           |
+| **Building block**                                             | **Weights**                                                                       | **Multiply-accumulates per example**                                                                                                                             | **Data that must move or stay resident**                                                                                                                       |
 |:---------------------------------------------------------------|:----------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Dense layer**                                                | $\LayerInputWidth \LayerOutputWidth$                                              | $\LayerInputWidth \LayerOutputWidth$                                                                                                                             | A streamed weight can serve the whole batch in one read, so weight-only intensity grows with batch size                                                        |
 | **Convolution layer**                                          | $\KernelSize^2 \InputChannelCount \OutputChannelCount$                            | $\OutputFeatureMapHeight \OutputFeatureMapWidth \KernelSize^2 \InputChannelCount \OutputChannelCount$                                                            | Output activations, $\OutputFeatureMapHeight \OutputFeatureMapWidth \OutputChannelCount$ values per example                                                    |
 | **Depthwise separable convolution**                            | $\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount$       | $\OutputFeatureMapHeight \OutputFeatureMapWidth (\KernelSize^2 \InputChannelCount + \InputChannelCount \OutputChannelCount)$                                     | Same output activations, plus an intermediate $\OutputFeatureMapHeight \OutputFeatureMapWidth \InputChannelCount$ feature map written and re-read unless fused |
-| **Recurrent step**                                             | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ (four times for an LSTM) | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step. An LSTM requires four times as many MACs per step. Both have $\SequenceLength$ ordered steps. | State of $\HiddenDimension$ values at inference ($2\HiddenDimension$ for an LSTM); $\SequenceLength \HiddenDimension$ kept for training                        |
+| **Recurrent step**                                             | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ (four times for an LSTM) | $\HiddenDimension^2 + \HiddenDimension \LayerInputWidth$ per step. An LSTM requires four times as many MACs per step. Both have $\SequenceLength$ ordered steps. | State of $\HiddenDimension$ values at inference and $\SequenceLength \HiddenDimension$ state values kept for training (both double for an LSTM)                |
 | **Self-attention block with a two-layer feed-forward network** | $4\HiddenDimension^2 + 2\HiddenDimension \FeedForwardWidth$                       | $4\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension + 2\SequenceLength\HiddenDimension\FeedForwardWidth$ for $\SequenceLength$ tokens       | $\SequenceLength^2$ scores per head if materialized                                                                                                            |
 | **Decode (dense, batch one, full attention)**                  | All of the model's weights                                                        | About one per weight, plus $2\SequenceLength\HiddenDimension$ per layer for attention over $\SequenceLength$ positions including the current token               | Read streamed weights and the prior KV cache. Append $2\LayerCount\HiddenDimension$ values for the new token (without shared KV heads)                         |
 | **Embedding lookup**                                           | Rows $\times$ vector width                                                        | Almost none (rows are copied)                                                                                                                                    | Whole table resident: rows $\times$ width $\times$ bytes per value                                                                                             |
@@ -6397,6 +6397,10 @@ A convolution reuses a filter across positions in one image, while a dense proje
 The intensities in @tbl-lighthouse-comparison are a weight-only proxy rather than a complete measurement of main-memory traffic. Each divides floating-point work by FP32 model-weight bytes, omitting activation, intermediate, and KV-cache traffic. Batching can amortize weight traffic across examples or tokens, while additional state movement can lower realized intensity. @Sec-appdx-algorithm-foundations-computational-complexity-cheat-sheet-0c6c gives the per-operation FLOP and parameter formulas used in the proxy. Under these assumptions ResNet-50's proxy exceeds GPT-2 XL's by roughly `{python} WorkloadSignatures.resnet_to_gpt2_ratio_mult_str`, the widest gap among the lighthouses.
 
 @Tbl-lighthouse-comparison puts the proxy beside the weight footprint, inference cost, and likely bottleneck for each workload. The bottleneck depends on batch size, precision, sequence length, and the target machine. For a workload that fits in memory, the iron law helps distinguish a limit on arithmetic ($\Operations$) from one on data movement ($\DataVolume$). A latency deadline applies to the whole request, and a power budget can cover the periods between requests as well.
+
+```{=latex}
+\Needspace{26\baselineskip}
+```
 
 | **Model**        | **Domain**  |                     **Params**                    |                    **FLOPs/Inf**                    |                     **Memory**                    |              **Intensity (weight-only)**              | **Bottleneck**          | **Role in Textbook**                   |
 |:-----------------|:------------|:-------------------------------------------------:|:---------------------------------------------------:|:-------------------------------------------------:|:-----------------------------------------------------:|:------------------------|:---------------------------------------|

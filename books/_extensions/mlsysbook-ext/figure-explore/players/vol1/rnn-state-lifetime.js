@@ -11,9 +11,9 @@ const D={"hidden":128,"hidden_text":"128","input":100,"input_text":"100","recurr
 const HX=[207.49,343.14,478.78],HY=107.38,HR=19.78,YY=16.96,XY=188.77,SR=16.96;
 const plate=(x,y,w,h)=>({x,y,w,h});
 const WHX=HX.map(c=>plate(c-13.31,145.04,26.62,16.05)),WYH=HX.map(c=>plate(c-13.31,51.95,26.62,17.62));
-// W_hh plates: into h_{t-1} (from the unfold arrow), t-1 -> t, t -> t+1, and leaving h_{t+1}.
-const WHH=[plate(128.84,101.91,21.93,10.96),plate(261.80,99.36,27.03,16.05),plate(397.45,99.36,27.03,16.05),plate(505.96,101.91,21.93,10.96)];
-const INTO=[110.8,227.27,362.92];  // where the horizontal arrow into each hidden node starts
+// W_hh plates: into h_{t-1} (from earlier steps), t-1 -> t, t -> t+1, and leaving h_{t+1}.
+const WHH=[plate(151.09,101.91,21.93,10.96),plate(261.80,99.36,27.03,16.05),plate(397.45,99.36,27.03,16.05),plate(505.96,101.91,21.93,10.96)];
+const INTO=[139.67,227.27,362.92];  // where the horizontal arrow into each hidden node starts
 const WIDE='0 -2 543.78 211',NARROW='108 -2 435.78 211';
 const ORANGE='#e67817',ORANGE_DARK='#a34700',BLUE='#006395',GRAY='#5f6b73';
 const SUB=['t−1','t','t+1'],UNI=['ₜ₋₁','ₜ','ₜ₊₁'],H=UNI.map(s=>'h'+s),X=UNI.map(s=>'x'+s);

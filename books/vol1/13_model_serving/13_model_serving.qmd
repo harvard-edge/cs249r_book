@@ -1312,7 +1312,7 @@ A latency SLO[^fn-slo-sla-serving] sets a deadline for the entire request. Withi
 
 [^fn-slo-sla-serving]: **SLOs in ML serving**\index{SLO!vs. SLA}\index{SLO!multidimensional targets}: An SLO is the internal target, as distinct from the contractual SLA. For ML serving, task quality and inference latency can both contribute to SLOs, creating multidimensional targets where improving one dimension (for example, deploying a larger model for accuracy) can violate another (latency).
 
-::: {#fig-serving-inference-pipeline fig-env="figure" fig-pos="htb" fig-cap="**The Inference Pipeline**: ML serving systems transform raw inputs into final outputs through sequential stages: preprocessing, neural network computation, and postprocessing. The neural network represents just one component; preprocessing and postprocessing make end-to-end latency depend on more than neural-network execution." fig-alt="Left-to-right flow diagram of six connected boxes labeled Raw Data, Pre-processing, Neural Network, Raw Output, Post-processing, and Final Output. Outlined groups beneath the boxes identify Pre-processing, Deep Learning, and Post-processing."}
+::: {#fig-serving-inference-pipeline fig-env="figure" fig-pos="htb" fig-cap="**The Inference Pipeline**: ML serving systems transform raw inputs into final outputs through sequential stages: preprocessing, neural network computation, and postprocessing. The neural network represents just one component; preprocessing and postprocessing make end-to-end latency depend on more than neural-network execution." fig-alt="Left-to-right flow diagram of six connected boxes labeled Raw Data, Pre-processing, Neural Network, Raw Output, Post-processing, and Final Output. One outline encloses the first two boxes and is labeled Pre-processing. Another encloses the last three and is labeled Post-processing. The Neural Network box between them is labeled Deep Learning."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily, >=stealth]
@@ -1762,7 +1762,7 @@ The ResNet-50 breakdown uses a forward pass modeled from the terms of the iron l
 
 ::: {#exmp-model-serving-resnet-50-latency-budget-breakdown .callout-example title="ResNet-50: Latency budget breakdown"}
 
-@Tbl-model-serving-resnet50-latency-budget follows one ResNet-50 request on the reference H100. The Total row covers the interval from the start of JPEG decoding to the selection of the top five labels on the host. The forward pass comes from the modeled profile and the host times are assumptions. Network transit, serialization, waiting for a batch or a worker, and formatting the reply all fall outside that interval.
+@Tbl-model-serving-resnet50-latency-budget follows one ResNet-50 request on the reference H100. The Total row covers the interval from the start of JPEG decoding to the selection of the top five labels on the host. The forward pass comes from the modeled profile and the host times are assumptions. The budget leaves out the copy of the class scores back to the host, because one score per class is far less data than the input tensor. Network transit, serialization, waiting for a batch or a worker, and formatting the reply all fall outside that interval.
 
 ```{=latex}
 \begingroup
@@ -4165,6 +4165,7 @@ A ResNet-50 worker receives `{python} PracticalConfigCalc.pc_qps_str` with a `{p
 @Tbl-practical-batching-config shows the larger candidate. The batch statistics and tail envelope use the calendar-window model without worker backlog. The saturated-capacity row assumes nearly full batches running back to back. It discounts the ideal rate by a factor of `{python} PracticalConfigCalc.pc_throughput_efficiency_str` to allow for scheduling gaps and partial batches.
 
 ```{=latex}
+\Needspace{12\baselineskip}
 \begingroup
 \renewcommand{\arraystretch}{1.4}
 ```
@@ -4178,7 +4179,7 @@ A ResNet-50 worker receives `{python} PracticalConfigCalc.pc_qps_str` with a `{p
 | **Configured engine batch cap**     | `{python} PracticalConfigCalc.pc_engine_cap_batch_str`                                                                                           | Scenario deployment cap (bounds tail service or fits a small GPU partition's memory budget; an 80 GB H100 fits far larger). |
 | **Selected configuration**          | $\BatchingWindow$ = `{python} PracticalConfigCalc.pc_config_window_ms_str`, $\MaxBatchSize$ = `{python} PracticalConfigCalc.pc_config_batch_str` | Candidate knob setting for load testing.                                                                                    |
 | **Conservative tail envelope**      | `{python} PracticalConfigCalc.pc_tail_envelope_ms_str`                                                                                           | Full window plus request-seen p99 batch service time.                                                                       |
-| **Illustrative saturated capacity** | `{python} PracticalConfigCalc.pc_predicted_throughput_img_per_s_str`                                                                             | Nearly full batches with little idle time.                                                                                  |
+| **Illustrative saturated capacity** | `{python} PracticalConfigCalc.pc_predicted_throughput_img_per_s_str`                                                                             | Nearly full batches run back to back, without waiting for the window.                                                       |
 | **Offered load**                    | `{python} PracticalConfigCalc.pc_qps_img_per_s_str`                                                                                              | Rate the worker must sustain in the load test.                                                                              |
 
 : **Practical Batching Configuration**: A `{python} PracticalConfigCalc.pc_budget_pct_str` allocation sets a `{python} PracticalConfigCalc.pc_max_window_ms_str` maximum window; this illustrative scenario selects a `{python} PracticalConfigCalc.pc_config_window_ms_str` window below that bound and assumes a batch-`{python} PracticalConfigCalc.pc_config_batch_str` cap. The reported latency is a conservative envelope, not the request-latency p99. {#tbl-practical-batching-config tbl-colwidths="[30,25,45]"}
@@ -5108,9 +5109,9 @@ A chat service can capture the step that generates the next token and replay it 
 
 ::: {#psp-model-serving-jit-vs-aot-compilation .callout-perspective title="Compilation timing trade-off"}
 
-Just-in-time compilation\index{JIT compilation!runtime optimization} defers graph optimization until the runtime engine observes concrete input shapes and execution paths. Seeing the actual shapes and paths lets the engine specialize kernels aggressively for dynamic control flow and variable sequence lengths, but it puts the compilation overhead directly into the serving path, generating multi-second latency spikes on early requests.
+Just-in-time (JIT) compilation\index{JIT compilation!runtime optimization} defers graph optimization until the runtime engine observes concrete input shapes and execution paths. Seeing the actual shapes and paths lets the engine specialize kernels aggressively for dynamic control flow and variable sequence lengths, but it puts the compilation overhead directly into the serving path, generating multi-second latency spikes on early requests.
 
-Ahead-of-time compilation\index{Ahead-of-time compilation!predeployment} executes graph analysis, kernel fusion, and hardware-specific auto-tuning before deployment. Pre-building removes the covered compilation work from the request path, but weights, device contexts, allocations, and representative execution paths still require loading and warmup. The compiled engine also remains constrained to its supported shape profiles and may require padding or multi-profile compilation to accommodate dynamic input sizes.
+Ahead-of-time (AOT) compilation\index{Ahead-of-time compilation!predeployment} executes graph analysis, kernel fusion, and hardware-specific auto-tuning before deployment. Pre-building removes the covered compilation work from the request path, but weights, device contexts, allocations, and representative execution paths still require loading and warmup. The compiled engine also remains constrained to its supported shape profiles and may require padding or multi-profile compilation to accommodate dynamic input sizes.
 
 :::
 
@@ -5195,16 +5196,16 @@ Serving traces show three recurring signatures:
 
 @Tbl-optimization-impact summarizes representative warmed-node optimization techniques alongside the startup-only zero-copy weight loading developed in @sec-model-serving-loading-strategies-eb38, anchoring each illustrative range to its baseline, target metric, and engineering cost. The table serves as a decision matrix rather than an exhaustive checklist. Engineers should work only on the row that addresses the bottleneck identified on the measured execution trace.
 
-| **Technique**                     | **Target Metric**          | **Illustrative Gain (vs. Baseline)**                     | **Implement. Cost**                 | **Best For**                   |
-|:----------------------------------|:---------------------------|:---------------------------------------------------------|:------------------------------------|:-------------------------------|
-| **Kernel Fusion**                 | Latency & throughput       | 1.5–5$\times$ vs. unfused kernels                        | Medium (Compiler/graph)             | Memory-bound layers            |
-| **INT8 Quantization**             | Large-batch throughput     | Up to 2$\times$ vs. FP16; up to 4$\times$ vs. TF32       | High (Calibration/QAT)              | Compute- or weight-bound nodes |
-| **JIT Graph Compilation**         | Latency                    | 1.5–3$\times$ vs. eager Python                           | Low (One-line; warmup spikes)       | Dynamic or evolving graphs     |
-| **AOT Static Engine (e.g., TRT)** | Batch-1 latency            | 9–11$\times$ vs. eager Python                            | Medium–High (Export, 15–30 s build) | Fixed-shape production models  |
-| **Zero-Copy Loading (Startup)**   | Host checkpoint parse time | Up to 10$\times$ vs. Pickle (excl. NVMe and page faults) | Low (Safetensors format)            | Cold start/sparse shard loads  |
-| **CPU Pinning & Isolation**       | Latency jitter             | 20–50% lower standard deviation vs. unpinned threads     | Low (OS config)                     | Latency-critical host paths    |
+| **Technique**                          | **Target Metric**          | **Illustrative Gain (vs. Baseline)**                     | **Implement. Cost**                 | **Best For**                   |
+|:---------------------------------------|:---------------------------|:---------------------------------------------------------|:------------------------------------|:-------------------------------|
+| **Kernel Fusion**                      | Latency & throughput       | 1.5–5$\times$ vs. unfused kernels                        | Medium (Compiler/graph)             | Memory-bound layers            |
+| **INT8 Quantization**                  | Large-batch throughput     | Up to 2$\times$ vs. FP16; up to 4$\times$ vs. TF32       | High (Calibration/QAT)              | Compute- or weight-bound nodes |
+| **JIT Graph Compilation**              | Latency                    | 1.5–3$\times$ vs. eager Python                           | Low (One-line; warmup spikes)       | Dynamic or evolving graphs     |
+| **AOT Static Engine (e.g., TensorRT)** | Batch-1 latency            | 9–11$\times$ vs. eager Python                            | Medium–High (Export, 15–30 s build) | Fixed-shape production models  |
+| **Zero-Copy Loading (Startup)**        | Host checkpoint parse time | Up to 10$\times$ vs. Pickle (excl. NVMe and page faults) | Low (Safetensors format)            | Cold start/sparse shard loads  |
+| **CPU Pinning & Isolation**            | Latency jitter             | 20–50% lower standard deviation vs. unpinned threads     | Low (OS config)                     | Latency-critical host paths    |
 
-: **Node-Level Optimization Impact**: Illustrative baseline-anchored ranges for matching techniques to measured bottlenecks, aligned with the runtime, precision, and startup models of this chapter. For CPU pinning, jitter is the standard deviation of service time across repeated runs of the same input. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,16,26,20,20]"}
+: **Node-Level Optimization Impact**: Illustrative baseline-anchored ranges for matching techniques to measured bottlenecks, aligned with the runtime, precision, and startup models of this chapter. The kernel-fusion and CPU-pinning ranges are assumptions that those models do not derive. For CPU pinning, jitter is the standard deviation of service time across repeated runs of the same input. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,16,26,20,20]"}
 
 The order of diagnosis runs from the outside in. The end-to-end budget comes first, then batching at the application level, then the engine that executes the model, and last the individual kernels. Examining the outermost stages first avoids tuning a kernel whose share of the request is too small to matter.
 
@@ -6894,7 +6895,7 @@ ax.set_yscale('log')
 ax.set_yticks([100, 10, 1, 0.1, 0.01])
 ax.set_yticklabels(['$100', '$10', '$1', '$0.10', '$0.01'])
 ax.set_xlabel('Year')
-ax.set_ylabel('Price per 1M Tokens ($)')
+ax.set_ylabel('Price per 1M Input Tokens ($)')
 ax.set_ylim(0.01, 500)
 ax.set_xlim(2022.8, 2025.5)
 ax.text(
