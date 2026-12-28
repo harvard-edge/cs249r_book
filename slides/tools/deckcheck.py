@@ -1121,6 +1121,11 @@ def rule_notes(deck, vol, out):
         if kind == "notes":
             slide, line = deck.where(off)
             out("notes", "error", slide, line, msg)
+    # 2026-12-28: a cue after the closing brace of \note prints on the slide itself.
+    for f in deck.frames:
+        inside = sum(text.count(r"\notecue{") for text, _ in f.notes)
+        if deck.src.count(r"\notecue{", f.start, f.end) > inside:
+            out("notes", "error", f.num, f.line, "a \\notecue stands outside \\note{...}, so it prints on the slide")
     total = 0.0
     untagged = []
     content = [f for f in deck.frames if not f.backup and f.kind != "backup"]
