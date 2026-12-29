@@ -54,6 +54,32 @@ def test_a_page_that_does_not_name_the_book_is_only_a_maybe():
     assert not out["strong"] and out["maybe"][0]["missing"] == "not there"
 
 
+def unseen(**changes) -> dict:
+    return lead(name="Example University, CS 1", missing="The reading list was empty.", only_the_book_unseen=True) | changes
+
+
+def test_a_maybe_is_proposed_when_only_the_script_sees_the_book():
+    out = run(maybe=[unseen()])
+    assert not out["maybe"]
+    assert "Please check this one by hand" in cs.body(out, 0)
+    assert yaml.safe_load(cs.add_course(LISTED, out["strong"][0]))["schools"][-1]["name"] == "Example University"
+
+
+@pytest.mark.parametrize("changes, page", [
+    ({"only_the_book_unseen": False}, ""),    # the author's own course, or no class shown using the book
+    ({"latitude": None}, ""),
+    ({"school": ""}, ""),
+    ({}, "not there"),
+])
+def test_other_maybes_stay_in_the_issue(changes, page):
+    out = run(maybe=[unseen(**changes)], confirm=lambda url: page)
+    assert not out["strong"] and len(out["maybe"]) == 1
+
+
+def test_a_maybe_from_a_hidden_school_is_not_proposed():
+    assert not run(maybe=[unseen()], hidden={"example.edu"})["strong"]
+
+
 def test_known_hidden_and_repeated_courses_are_skipped():
     assert not run(lead(url="http://www.example.edu/cs1/"), known={cs.norm("https://example.edu/cs1")})["strong"]
     assert not run(lead(), hidden={"example.edu"})["strong"]
