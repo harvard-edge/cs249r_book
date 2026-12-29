@@ -4,7 +4,7 @@ import pytest
 
 from mlsysim import Engine, Hardware, Models, Systems
 from mlsysim.physics.serving import calc_speculative_expected_tokens
-from mlsysim.solvers import DistributedModel, SensitivitySolver, ServingModel, TrainingMemoryModel
+from mlsysim.solvers import DistributedModel, SensitivitySolver, ServingModel, TargetMaskModel, TrainingMemoryModel
 
 MODEL = Models.Language.Llama3_8B
 DEVICE = Hardware.Cloud.H100
@@ -24,6 +24,21 @@ def test_counts_cannot_be_boolean_or_fractional(solver, inputs, fields, invalid)
     for field in fields.split():
         with pytest.raises(ValueError, match=field):
             solver.solve(MODEL, **{**inputs, field: invalid})
+
+
+@pytest.mark.parametrize("field", ["response", "unselected_response"])
+@pytest.mark.parametrize("invalid", [True, 1.5, "2"])
+def test_target_mask_requires_integer_response_counts(field, invalid):
+    counts = {"response": 4, "unselected_response": 0}
+    counts[field] = invalid
+    with pytest.raises(ValueError, match=f"^{field} must be"):
+        TargetMaskModel().solve(prompt=1, task=0, rationale=0, observation=0, **counts)
+
+
+def test_target_mask_can_leave_just_one_selected_response_token():
+    result = TargetMaskModel().solve(1, 0, 0, 4, 0, 3)
+    assert result.selected_response == 1
+    assert result.dilution_without_rationale == 4
 
 
 @pytest.mark.parametrize("change", [-100, -101, True, "10", float("inf"), float("nan")])
