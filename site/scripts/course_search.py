@@ -15,6 +15,10 @@ Web pages are untrusted, so the model is given no access to the repository.
 It returns text; this script checks, trims, and writes it. A person decides
 whether to merge.
 
+Sometimes the search cannot see the book on a course page, but this script's own
+copy of the page does name it. Those courses go into the pull request too, marked
+to be checked by hand.
+
 Pages that might use the book but could not be confirmed are kept in one GitHub
 issue, and looked at again every week until they are settled or ticked off.
 
@@ -87,7 +91,10 @@ name, that you opened and that names or links this book as something the class r
 recommended, supplementary, and reference reading all count; say which. Copy the short passage that shows it \
 (under 15 words) and give the address of the page it is on.
 - Maybe: likely but not shown, including any page you could not open, and courses taught by the book's author. \
-Say what is missing.
+Say what is missing, and say whether the only thing missing is seeing the book named on the page. That is \
+true when the page is one school course and you could not open it, or could not see its reading list. It is not \
+true when the course is taught by the book's author, when the page is not a course page, or when the page shows \
+another textbook instead.
 - Other mentions: up to 10 blogs, reading lists, or library guides that recommend the book.
 Drop personal study notes, forks, mirrors, link farms, and shops.
 
@@ -101,7 +108,7 @@ it, and say so in your report.
 
 For each strong course report the school, its web domain, city, country, latitude and longitude, the course \
 code and title, the term if the page shows one, the course page, how the book is used, the passage, and the \
-page the passage is on."""
+page the passage is on. For each maybe that is a school course, report the same details except the passage."""
 
 TEXT = {"type": "string"}
 
@@ -114,13 +121,18 @@ def _list(item: dict) -> dict:
     return {"type": "array", "items": item}
 
 
+NUMBER_OR_NULL = {"anyOf": [{"type": "number"}, {"type": "null"}]}
 SCHEMA = _object(
     strong=_list(_object(
         school=TEXT, domain=TEXT, city=TEXT, country=TEXT,
         latitude={"type": "number"}, longitude={"type": "number"},
         course=TEXT, term={"anyOf": [TEXT, {"type": "null"}]}, url=TEXT,
         use=TEXT, passage=TEXT, passage_url=TEXT)),
-    maybe=_list(_object(name=TEXT, url=TEXT, missing=TEXT)),
+    maybe=_list(_object(
+        name=TEXT, url=TEXT, missing=TEXT, only_the_book_unseen={"type": "boolean"},
+        school=TEXT, domain=TEXT, city=TEXT, country=TEXT,
+        latitude=NUMBER_OR_NULL, longitude=NUMBER_OR_NULL,
+        course=TEXT, term={"anyOf": [TEXT, {"type": "null"}]})),
     mentions=_list(_object(name=TEXT, url=TEXT)),
 )
 
@@ -210,7 +222,9 @@ def to_fields(client, report: str) -> tuple[dict, float]:
     reply = ask(client, max_tokens=32_000, output_config={"effort": "low", "format": {
         "type": "json_schema", "schema": SCHEMA}}, messages=[{"role": "user", "content":
         "Copy the findings in this report into the fields. Add nothing that is not in it. Use null for a term "
-        f"the report does not give.\n\n<report>\n{report}\n</report>"}])
+        "or a location the report does not give, and an empty string for other missing text. Set "
+        "only_the_book_unseen to true only if the report says so.\n\n"
+        f"<report>\n{report}\n</report>"}])
     if reply.stop_reason != "end_turn":
         raise SystemExit(f"Could not read the report into fields: {reply.stop_reason}")
     return json.loads([b.text for b in reply.content if b.type == "text"][-1]), dollars(reply.usage)
@@ -247,8 +261,26 @@ def names_book(url: str) -> str:
     return "this script did not find the book named on the page"
 
 
+def course_item(c: dict, url: str, proof: str) -> tuple[dict, str]:
+    """A course in the shape add_course() takes, and why its details cannot be used ('' if they can)."""
+    item = {k: clean(c.get(k) or "") for k in ("school", "city", "country", "course", "use", "passage")}
+    lat, lon = c.get("latitude"), c.get("longitude")
+    item |= {"source": "Web search", "url": url, "passage_url": proof or url,
+             "domain": (c.get("domain") or "").strip().lower().removeprefix("www."),
+             "term": clean(c.get("term") or "", 60)}
+    if not DOMAIN.match(item["domain"]) or not all(item[k] for k in ("school", "city", "country", "course")):
+        return item, "some details are missing"
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return item, "the location is not valid"
+    return item | {"latlon": [round(lat, 4), round(lon, 4)]}, ""
+
+
 def check(found: dict, known_urls: set[str], hidden: set[str], confirm=names_book) -> dict:
-    """Keep the strong courses that hold up; move the rest to maybe."""
+    """Keep the strong courses that hold up; move the rest to maybe.
+
+    A maybe joins the strong ones when seeing the book on the page was all it lacked and this
+    script does see it there.
+    """
     out = {"strong": [], "maybe": [], "mentions": []}
     seen = set(known_urls)
     for c in found["strong"]:
@@ -257,16 +289,8 @@ def check(found: dict, known_urls: set[str], hidden: set[str], confirm=names_boo
         if not url or norm(url) in seen or url in hidden or domain in hidden:
             continue
         seen.add(norm(url))
-        item = {k: clean(c[k]) for k in ("school", "city", "country", "course", "use", "passage")}
-        item |= {"source": "Web search", "url": url, "passage_url": proof or url, "domain": domain,
-                 "term": clean(c["term"] or "", 60),
-                 "latlon": [round(c["latitude"], 4), round(c["longitude"], 4)]}
-        if not DOMAIN.match(domain) or not all(item[k] for k in ("school", "city", "country", "course")):
-            why = "some details are missing"
-        elif not (-90 <= item["latlon"][0] <= 90 and -180 <= item["latlon"][1] <= 180):
-            why = "the location is not valid"
-        else:
-            why = confirm(item["passage_url"])
+        item, why = course_item(c, url, proof)
+        why = why or confirm(item["passage_url"])
         if why:
             out["maybe"].append({"name": f"{item['school']}, {item['course']}", "url": url, "missing": why})
         else:
@@ -278,6 +302,11 @@ def check(found: dict, known_urls: set[str], hidden: set[str], confirm=names_boo
                 seen.add(norm(url))
                 missing = clean(m.get("missing", ""), 240)
                 if key == "maybe" and not confirm(url):
+                    item, why = course_item(m, url, url)
+                    if m.get("only_the_book_unseen") and not why and url not in hidden and item["domain"] not in hidden:
+                        out["strong"].append(item | {"note": "Please check this one by hand: the search did not see the "
+                                                             "book on the page, but this script's own copy names it."})
+                        continue
                     missing += " This script's own copy of the page does name the book."
                 out[key].append({"name": clean(m["name"]), "url": url, "missing": missing})
     return out
