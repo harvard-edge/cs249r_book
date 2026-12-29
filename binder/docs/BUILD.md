@@ -68,7 +68,7 @@ Don't worry — this guide walks through installing all of them step by step. Fo
 Core dependencies live in `binder/tools/dependencies/requirements.txt` (referenced by root `requirements.txt`) and `pyproject.toml`. Key packages include:
 
 - **Quarto & Jupyter:** `jupyterlab-quarto`, `jupyter`, `pypandoc`, `attrs`
-- **CLI & config:** `rich`, `pyyaml`, `jsonschema`, `pydantic`, `linkml`, `linkml-runtime`
+- **CLI & config:** `rich`, `pyyaml`, `jsonschema`, `pydantic`, `linkml-runtime`
 - **Data & figures:** `numpy`, `pandas`, `matplotlib`, `scipy`, `Pillow`, `pint`
 - **PDF layout & inspection:** `pdfplumber`, `pypdf`, `pypdfium2`, `pymupdf`
 - **Bibliography, formatting & checks:** `bibtexparser`, `betterbib`, `black`, `pre-commit`, `epubcheck`
