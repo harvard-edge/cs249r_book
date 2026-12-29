@@ -40,6 +40,13 @@ _SLASH_UNIT_TOKENS: frozenset[str] = frozenset(
     }
 )
 _MATH_VAR_HYPHEN_PREFIXES: frozenset[str] = frozenset({"k", "l", "n", "p", "t"})
+# The letter in ``Group A`` is a label, not the article, and ``c. 2025`` means circa.
+_LETTER_LABEL_RE = re.compile(
+    r"\b(?:Appendix|Archetype|Case|Class|Group|Option|Panel|Phase|Plan|Scenario|Team|Tenant|Type)"
+    r" A\b"
+)
+_CIRCA_RE = re.compile(r"\bc\. (?=\d)")
+_VERSION_RE = re.compile(r"^v\d")
 
 
 @dataclass(frozen=True)
@@ -616,6 +623,7 @@ def _headline_word(
         _is_lowercase_api_dotted(w)
         or _is_micro_or_greek_unit(w)
         or _is_dotted_initialism(w)
+        or _VERSION_RE.match(w)
         or w in rules.lower_init
     ):
         return w
@@ -691,6 +699,8 @@ def _headline_word(
                 out_p.append(p)
             elif 0 < idx < n_parts - 1 and p.lower() in rules.headline_lower:
                 out_p.append(p.lower())
+            elif idx > 0 and p.lower() == "vs":  # ``Build-vs.-Buy`` splits at the period
+                out_p.append("vs")
             else:
                 out_p.append(p[0].upper() + p[1:])
             idx += 1
@@ -721,6 +731,7 @@ def transform_headline_case(text: str, *, for_apply: bool = False) -> str:
         return placeholder
 
     work = _PROTECTED_HEADING_SPAN_RE.sub(stash, text)
+    work = _CIRCA_RE.sub(stash, _LETTER_LABEL_RE.sub(stash, work))
     toks = [t for t in TOKEN_RE.findall(work) if t != ""]
     clauses: List[List[int]] = []
     cur: List[int] = []

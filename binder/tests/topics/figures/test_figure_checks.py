@@ -41,6 +41,10 @@ CASES = {
         "caption-heads", ": **T.**: Text {#tbl-a}\n", [(1, "caption_head_terminal_punctuation")]),
     "lowercase text": (
         "caption-heads", cell('lst-cap: "**T**: text"'), [(2, "caption_body_lowercase_after_colon")]),
+    "sentence-case title": (
+        "caption-heads", 'fig-cap="**Paged memory**: Text."\n', [(1, "caption_head_case")]),
+    "letter label in title": (
+        "caption-heads", ": **Results for Group A**: Text. {#tbl-a}\n", []),
     "bold in text": ("caption-heads", 'tbl-cap="**T**: A **b**"\n', [(1, "caption_body_extra_bold")]),
     "good caption": ("caption-heads", 'fig-cap="**T**\\index{T}: Text."\n', []),
     "caption in a code block": ("caption-heads", '```\nfig-cap="Plain"\n```\n', []),

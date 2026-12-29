@@ -1,9 +1,10 @@
 """A caption is a bold title, a colon, and a sentence.
 
 Bad:  ``**Memory wall.** compute grows faster``
-Good: ``**Memory wall**: Compute grows faster than bandwidth.``
+Good: ``**Memory Wall**: Compute grows faster than bandwidth.``
 
-The rule covers the captions of figures, tables, and listings.
+The title is in headline case, like a chapter title. The rule covers the captions of
+figures, tables, and listings, including those inside callouts.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.heading_case import transform_headline_case
 from binder.topics.check import Check, Finding, Page
 
 _ATTRIBUTE = re.compile(r'\b(fig-cap|tbl-cap|lst-cap)\s*=\s*"([^"]*)"')
@@ -68,6 +70,9 @@ def _problems(caption: str) -> Iterator[tuple[str, str]]:
             "caption_head_terminal_punctuation",
             "caption head should not end with punctuation inside bold",
         )
+    expected = transform_headline_case(title)
+    if title != expected:
+        yield "caption_head_case", f"title should be in headline case: **{expected}**"
     if re.match(r"[a-z]", text):
         yield (
             "caption_body_lowercase_after_colon",

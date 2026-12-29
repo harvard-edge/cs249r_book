@@ -224,6 +224,11 @@ def test_heading_case_enforces_h1_h2_headline_and_h3_sentence_without_dropping_c
     fix_h = heading_case.transform_headline_case
     assert fix_h("The memory wall in pytorch") == "The Memory Wall in PyTorch"
     assert fix_h("Learning From Data Across Tiers") == "Learning from Data Across Tiers"
+    assert fix_h("Results for Group A and Archetype A runs") == (
+        "Results for Group A and Archetype A Runs"
+    )
+    assert fix_h("TPU v4 and v5p (c. 2025)") == "TPU v4 and v5p (c. 2025)"
+    assert fix_h("Build-vs.-buy break-even") == "Build-vs.-Buy Break-Even"
     assert fix_h("End-To-End Latency Under Load") == "End-to-End Latency Under Load"
     assert fix_h("Training on GPUs (@sec-gpu-training)") == "Training on GPUs (@sec-gpu-training)"
     assert fix_h("Guide to [pytorch](../tools/pytorch-guide.qmd)") == (
