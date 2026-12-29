@@ -4,7 +4,7 @@ import pytest
 
 from mlsysim import Hardware, Models
 from mlsysim.models.types import TransformerWorkload
-from mlsysim.solvers import ServingModel, TrainingMemoryModel
+from mlsysim.solvers import ContinuousBatchingModel, ServingModel, TrainingMemoryModel
 
 
 @pytest.mark.parametrize("changes", [
@@ -36,6 +36,19 @@ def test_sequence_cost_is_not_a_decode_token_cost(draft):
             Models.Language.GPT2 if draft else encoder, Hardware.Cloud.H100,
             seq_len=128, draft_model=encoder if draft else None,
         )
+
+
+@pytest.mark.parametrize("encoder", [Models.Language.BERT_Base, Models.Language.BERT_Large], ids=lambda m: m.name)
+def test_continuous_batching_rejects_whole_sequence_flops(encoder):
+    # The reference length is 128 for BERT-Base and unknown for BERT-Large.
+    with pytest.raises(ValueError, match="per-token"):
+        ContinuousBatchingModel().solve(encoder, Hardware.Cloud.H100, max_seq_len=128, max_batch_size=32)
+
+
+def test_continuous_batching_requires_a_transformer_workload():
+    # T5 has separate encoder and decoder stacks and is registered as a plain Workload.
+    with pytest.raises(TypeError, match="TransformerWorkload"):
+        ContinuousBatchingModel().solve(Models.Language.T5_11B, Hardware.Cloud.H100, max_seq_len=128)
 
 
 @pytest.mark.parametrize("stage", range(4))
