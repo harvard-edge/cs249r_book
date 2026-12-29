@@ -49,7 +49,7 @@ Training workloads are synchronous and bandwidth-hungry like HPC jobs, whereas l
 | **Scheduling**  |        Batch (Slurm)        |  Orchestration (K8s)  | Gang + preemption                        |
 | **Node model**  |        Pets (tracked)       |  Cattle (expendable)  | Pets during job, cattle between jobs     |
 
-: **Three System Paradigms**: ML fleets inherit design DNA from both HPC and WSC but break assumptions of each. Training resembles HPC (tight coupling), inference resembles WSC (elastic serving), and fault tolerance is a hybrid of both. {#tbl-fleet-paradigm-comparison}
+: **Three System Paradigms**: ML fleets borrow from both HPC and WSC but break assumptions of each. Training is tightly coupled like HPC, inference is elastic like WSC, and fault tolerance combines the two. {#tbl-fleet-paradigm-comparison}
 
 ### Foundations recap {.unnumbered}
 
@@ -436,7 +436,7 @@ Multi-hop one-way transit latency across interconnect tiers (@tbl-fleet-latency-
 | **TCP/IP (Ethernet)** |                            ~`{python} FleetCommNumbers.tcp_lat_us_str`                             | Higher overhead; workload-dependent viability      |
 | **Cross-data-center** | ~`{python} FleetCommNumbers.cross_dc_lat_us_str` (`{python} FleetCommNumbers.cross_dc_lat_ms_str`) | Distance-dependent floor; amortize synchronization |
 
-: **Communication Latency Hierarchy**: End-to-end multi-hop cluster transit latency across leaf-spine switches determines whether synchronous training is feasible. TCP/IP is roughly `{python} FleetCommNumbers.tcp_ndr_ratio_mult_str` slower than InfiniBand NDR end-to-end across a cluster fabric (and roughly `{python} FleetCommNumbers.tcp_ndr_alpha_ratio_mult_str` slower than the `{python} FleetCommNumbers.ib_ndr_alpha_us_str` single-hop adjacent-rank collective launch latency $\MessageStartupLatency$ in @tbl-fleet-alpha-beta). The cross-data-center row is the speed-of-light floor for an illustrative `{python} FleetCommNumbers.cross_dc_km_str` km fiber path. {#tbl-fleet-latency-hierarchy}
+: **Communication Latency Hierarchy**: Latencies are end-to-end transit times across the leaf-spine switches of a cluster. On this basis, TCP/IP is roughly `{python} FleetCommNumbers.tcp_ndr_ratio_mult_str` slower than InfiniBand NDR. It is roughly `{python} FleetCommNumbers.tcp_ndr_alpha_ratio_mult_str` slower than the `{python} FleetCommNumbers.ib_ndr_alpha_us_str` single-hop launch latency $\MessageStartupLatency$ in @tbl-fleet-alpha-beta. The cross-data-center row is the speed-of-light floor for an illustrative `{python} FleetCommNumbers.cross_dc_km_str` km fiber path. {#tbl-fleet-latency-hierarchy}
 
 These latency differences favor low-latency fabrics for frequent synchronization. Cross-data-center training must amortize transfers, place pipeline boundaries carefully, or relax synchronization when its learning algorithm permits.
 
@@ -821,7 +821,7 @@ class FleetHardwareRef:
 | **Intra-Node Link**  | `{python} FleetHardwareRef.b200_nvlink_bw_gb_per_s_str` (`{python} FleetHardwareRef.b200_nvlink_name_str`) | `{python} FleetHardwareRef.mi300x_fabric_str` (Infinity Fabric) [@amd2023mi300x] | `{python} FleetHardwareRef.tpuv6_ici_gb_per_s_str` (ICI) [@googleCloudTpuV6eDocs] |
 | **TDP**              |                                 `{python} FleetHardwareRef.b200_tdp_w_str`                                 |                   `{python} FleetHardwareRef.mi300x_tdp_w_str`                   |                                   Not published                                   |
 
-: **Fleet-Scale Hardware Reference (c. 2025--2026)**: Per-accelerator specifications for accelerators deployed in 2025--2026 fleets. The B200, MI300X, and TPU v6e (Trillium) represent the frontier of fleet-scale compute density and memory bandwidth. Intra-node link rates are bidirectional aggregates per accelerator. Google does not publish a per-chip TDP for the TPU v6e. {#tbl-fleet-hardware-ref}
+: **Fleet-Scale Hardware Reference (c. 2025--2026)**: Intra-node link rates are bidirectional aggregates per accelerator. Google does not publish a per-chip TDP for the TPU v6e (Trillium). {#tbl-fleet-hardware-ref}
 
 The three accelerators in @tbl-fleet-hardware-ref represent distinct design points. The B200 leads in peak BF16/FP16 throughput, memory bandwidth, and NVLink aggregate bandwidth within a higher power envelope, whereas the MI300X prioritizes per-chip HBM capacity so larger models and key-value caches fit in fewer devices. The Tensor Processing Unit (TPU) v6e accepts lower per-chip memory capacity and bandwidth and instead scales out, with its ICI joining many chips into large pods.
 
@@ -1337,8 +1337,6 @@ class FleetThermalRecap:
         commas=False,
         style='prose',
     )
-    pue_legacy_overhead_mw_str = fmt_power((pue_industry_avg - 1) * MW, unit=MW, precision=2, commas=False)
-    pue_liquid_overhead_mw_str = fmt_power((Infrastructure.FacilityCooling.LiquidCooled.pue - 1) * MW, unit=MW, precision=2, commas=False)
     tenmw_it_load_str = fmt_power(ref_it_load, unit=MW, precision=0, commas=False)
     pue_legacy_facility_10mw_str = fmt_power(ref_it_load * pue_industry_avg, unit=MW, precision=1, commas=False)
     pue_liquid_facility_10mw_str = fmt_power(ref_it_load * Infrastructure.FacilityCooling.LiquidCooled.pue, unit=MW, precision=1, commas=False)
@@ -1381,7 +1379,7 @@ In a data center at the 2023 industry-average PUE, delivering 1 MW of electrical
 | **Best-in-class air-cooled**     |   `{python} FleetThermalRecap.pue_air_str`  |          `{python} FleetThermalRecap.pue_air_overhead_kw_str` overhead           |
 | **Industry average (2023)**      | `{python} FleetThermalRecap.pue_legacy_str` |         `{python} FleetThermalRecap.pue_legacy_overhead_kw_str` overhead         |
 
-: **PUE by Facility Type**: Lower is better. The listed PUE values are facility scenarios [@davis2022uptime; @uptime2024pue]. Direct liquid cooling can reduce heat-removal overhead, but PUE also depends on climate, heat rejection, power conversion, and load. The gap between the 2023 industry average (`{python} FleetThermalRecap.pue_legacy_str`) and liquid-cooled (`{python} FleetThermalRecap.pue_liquid_str`) represents about a `{python} FleetThermalRecap.pue_reduction_pct_str` reduction in total facility power at fixed IT load; the non-IT overhead drops from `{python} FleetThermalRecap.pue_legacy_overhead_mw_str` to `{python} FleetThermalRecap.pue_liquid_overhead_mw_str` per MW of IT load. {#tbl-fleet-pue-fleet}
+: **PUE by Facility Type**: Lower is better. The listed PUE values are facility scenarios [@davis2022uptime; @uptime2024pue]. Direct liquid cooling can reduce heat-removal overhead, but PUE also depends on climate, heat rejection, power conversion, and load. The gap between the 2023 industry average (`{python} FleetThermalRecap.pue_legacy_str`) and liquid-cooled (`{python} FleetThermalRecap.pue_liquid_str`) represents about a `{python} FleetThermalRecap.pue_reduction_pct_str` reduction in total facility power at fixed IT load. {#tbl-fleet-pue-fleet}
 
 For fleet-scale cost calculations, PUE directly multiplies the electricity bill. A `{python} FleetThermalRecap.tenmw_it_load_str` IT load in a data center at the 2023 industry average (PUE `{python} FleetThermalRecap.pue_legacy_str`) requires `{python} FleetThermalRecap.pue_legacy_facility_10mw_str` total. The same load in a liquid-cooled facility (PUE `{python} FleetThermalRecap.pue_liquid_str`) requires only `{python} FleetThermalRecap.pue_liquid_facility_10mw_str`, a savings of `{python} FleetThermalRecap.pue_savings_10mw_str`. For a facility that runs continuously at the reference on-premises electricity price of `{python} FleetThermalRecap.onprem_kwh_rate_usd_str`, that difference is worth about `{python} FleetThermalRecap.pue_savings_annual_musd_usd_str` per year. @Sec-sustainable-ai-cooling explains how the cooling choice also affects water use.
 
