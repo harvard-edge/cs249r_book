@@ -35,6 +35,25 @@ def test_mistakes_in_a_bibliography_but_not_in_a_bare_doi():
     ]
 
 
+def test_web_only_parts_of_a_chapter():
+    """In 2026-12, four web-only blocks and one open tag made GitHub refuse all four EPUBs."""
+    style = "```{=html}\n<style>\na { color: red; }\n</style>\n```\n"
+    assert codes("a.qmd", style) == [(2, "qmd-web-only-tag")]
+    assert codes("a.qmd", f'::: {{.content-visible when-format="html"}}\n{style}:::\n') == [
+        (3, "qmd-web-only-tag")
+    ]
+    assert codes("a.qmd", f'::: {{.content-visible when-format="html:js"}}\n{style}:::\n') == []
+    assert codes("a.qmd", '```{=html}\n<svg width="0">\n</svg>\n```\n') == [
+        (2, "qmd-web-only-tag")
+    ]
+    assert codes("a.qmd", "```python\n<style>\n<wbr>\n```\n") == []
+
+
+def test_open_breaks_in_a_chapter():
+    text = 'a/<wbr>b\nc/<wbr/>d, `<wbr>`, and <br>\n<br aria-hidden="true"> <br class="a"/>\n'
+    assert codes("a.qmd", text) == [(1, "qmd-open-break"), (3, "qmd-open-break")]
+
+
 def test_repair_removes_only_the_mistakes():
     assert repaired("a.svg", BAD_SVG) == (
         '<svg aria-label="Losscurve">\n<marker id="a"></marker>\n</svg>'
@@ -42,6 +61,7 @@ def test_repair_removes_only_the_mistakes():
     assert repaired("a.bib", BAD_BIB) == BAD_BIB.replace(r"a\_b\%20<1>", "a_b%20%3C1%3E")
     good = '<svg aria-label="Loss">\n\n\n\n</svg>'
     assert repaired("a.svg", good) == good
+    assert repaired("a.qmd", "a/<wbr>b") == "a/<wbr>b"
 
 
 def test_sources_leave_out_generated_files(tmp_path):

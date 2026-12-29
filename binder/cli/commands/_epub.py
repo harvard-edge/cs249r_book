@@ -27,11 +27,14 @@ def _run(check: Check, files: Sequence[Path], root: Path) -> ValidationRunResult
 
 
 def source_files(books: Path) -> list[Path]:
-    """Return the figures and bibliographies that go into the EPUBs."""
+    """Return the figures, bibliographies, and chapters that go into the EPUBs."""
     return [
         file
         for file in sorted(books.rglob("*.*"))
-        if file.suffix in source.SUFFIXES and file.is_file() and not is_generated(file, books)
+        if file.suffix in source.SUFFIXES
+        and file.is_file()
+        and not is_generated(file, books)
+        and (file.suffix != ".qmd" or file.parent != books)  # such as the site's 404 page
     ]
 
 

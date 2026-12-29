@@ -11,7 +11,12 @@ _IN_ADDRESSES = ((r"\_", "_"), (r"\%", "%"), ("<", "%3C"), (">", "%3E"))
 
 
 def repaired(name: str, text: str) -> str:
-    """Return the text of an ``.svg`` or ``.bib`` file called *name*, without the mistakes."""
+    """Return the text of an ``.svg`` or ``.bib`` file called *name*, without the mistakes.
+
+    A chapter comes back unchanged: where its web-only parts belong is for a person to decide.
+    """
+    if name.endswith(".qmd"):
+        return text
     return _bib(text) if name.endswith(".bib") else _svg(text)
 
 
