@@ -52,7 +52,7 @@ def print_error(title: str, message: str, output_format: str = "text"):
         # If in JSON mode, we still print the error to stdout so the script can parse the failure reason
         print(json.dumps({"status": "error", "title": title, "reason": message}))
     elif output_format == "markdown":
-        console_err.print(f"**{title}**\n\n{message}")
+        console_err.print(f"**{title}**\n\n{escape_markup(message)}")
     else:
         console_err.print(Panel(escape_markup(message), title=f"[bold red]{title}[/bold red]", border_style="red"))
 
