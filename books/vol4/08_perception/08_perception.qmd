@@ -1796,7 +1796,90 @@ A fresh sector can arrive quickly even when the wait for the next one is long. T
 
 Suppose the `{python} LidarAge.f_cam_str` navigation camera is locked to the LiDAR at a `{python} LidarAge.camera_ratio_str`:1 ratio and the first frame's capture time coincides with sector arrival. The single-beam estimate at that instant is `{python} LidarAge.age_lock_1_str` before host processing. Each successive frame adds one camera period of `{python} LidarAge.t_cam_period_str` to that age. Using the unrounded period, the original sector's modeled upper age reaches `{python} LidarAge.age_lock_2_str` at the second capture and `{python} LidarAge.age_lock_3_str` at the third.
 
-The camera delay exceeds one LiDAR revolution, so all three captures and the next sector's arrival come before the first dispatch. The next sector arrives only `{python} LidarAge.time_to_first_dispatch_str` before that dispatch and, once processed, is the newest one available at all three. If the host is still processing it at the first dispatch, the original sector's upper age is already `{python} LidarAge.age_lock_1_dispatch_str`. Even if the next sector is ready, its modeled upper age at the third dispatch is `{python} LidarAge.age_next_at_third_dispatch_str`. To find that age, add the camera delay to the original sector's age at the third capture and subtract one revolution.
+The camera delay exceeds one LiDAR revolution, so all three captures and the next sector's arrival come before the first dispatch. The next sector arrives only `{python} LidarAge.time_to_first_dispatch_str` before that dispatch and, once processed, is the newest one available at all three. If the host is still processing it at the first dispatch, the original sector's upper age is already `{python} LidarAge.age_lock_1_dispatch_str`. Even if the next sector is ready, its modeled upper age at the third dispatch is `{python} LidarAge.age_next_at_third_dispatch_str`. To find that age, add the camera delay to the original sector's age at the third capture and subtract one revolution. @Fig-08-lidar-camera-phase sets both sensors on one time axis.
+
+::: {#fig-08-lidar-camera-phase fig-env="figure" fig-pos="htb" fig-cap="**LiDAR sector age at three camera dispatches**: Each camera bar runs from a capture to its dispatch, a delay of `{python} LidarAge.t_camera_str`. Each LiDAR bar starts when the oldest return in a sector was measured, and its solid part starts when the sector arrives. The next sector arrives `{python} LidarAge.time_to_first_dispatch_str` before the first dispatch. By the third dispatch, its oldest return is `{python} LidarAge.age_next_at_third_dispatch_str` old, more than the camera's `{python} LidarAge.t_camera_str` allocation. Ages are single-beam upper estimates before host processing." fig-alt="Two lanes on one time axis in milliseconds from the first capture. The camera lane holds three equal bars, each starting one camera period after the last and ending at a dispatch. The LiDAR lane holds two bars, one for a sector arriving with the first capture and one for the next sector, which arrives just before the first dispatch. The second LiDAR bar extends to the third dispatch and is labeled `{python} LidarAge.age_next_at_third_dispatch_str`."}
+
+```{python}
+#| echo: false
+#| label: plot-08-lidar-camera-phase
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LIDAR SECTOR AGE AGAINST THREE CAMERA DISPATCHES (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-08-lidar-camera-phase in the phase-locked example.
+# │ Goal:    Show which sector each dispatch can use and how old it is.
+# │ Show:    three capture-to-dispatch bars and two sector arrivals.
+# │ How:     Every time is read from LidarAge.
+# │ Provenance: Durations come from mlsysim through LidarAge.
+# │             Epistemic: modeled single-beam upper estimates, not a trace.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+from mlsysim.core.units import *
+from mlsysim.fmt import check
+import matplotlib.pyplot as plt
+
+R = viz.VOL4_ROLES
+ms = lambda q: q.to(millisecond).magnitude
+delay, period, sweep, age0 = ms(LidarAge.t_camera), ms(LidarAge.t_cam_period), ms(LidarAge.t_sweep), ms(LidarAge.age_stream)
+dispatch = [k * period + delay for k in range(3)]
+oldest = sweep - age0
+check(abs(dispatch[2] - oldest - ms(LidarAge.age_next_at_third_dispatch)) < 1e-9, "The drawn age must match the text")
+
+viz.set_book_style()
+fig, ax = plt.subplots(figsize=(6.2, 3.9))
+pale = lambda role, amount=0.22: viz.timing_strip._tint(R[role], amount)
+for k, end in enumerate(dispatch):
+    row = 4.2 - 0.7 * k
+    ax.barh(row, delay, left=k * period, height=0.5, color=pale("measured"), ec=R["measured"], lw=1, zorder=3)
+    ax.text(k * period + delay / 2, row, f"frame {k + 1}: {delay:.1f} ms", ha="center", va="center", fontsize=9, color=R["measured"], zorder=4)
+    ax.plot([end, end], [-0.1, row], color=R["neutral"], lw=0.9, ls=(0, (4, 3)), zorder=2)
+    ax.text(end + 1, row, f"dispatch {k + 1}", ha="left", va="center", fontsize=9, color=R["neutral"])
+for row, arrive, end, label in ((1.5, 0, dispatch[0], "first sector"), (0.3, sweep, dispatch[2], "next sector")):
+    ax.barh(row, age0, left=arrive - age0, height=0.5, color="white", ec=R["structural"], lw=1, ls=(0, (3, 2)), zorder=3)
+    ax.barh(row, end - arrive, left=arrive, height=0.5, color=pale("structural"), ec=R["structural"], lw=1, zorder=3)
+    ax.text(
+        (arrive + end) / 2,
+        row,
+        label,
+        ha="center",
+        va="center",
+        fontsize=9,
+        color=R["structural"],
+        zorder=6,
+        bbox=dict(boxstyle="square,pad=0.08", fc=pale("structural"), ec="none"),
+    )
+ax.annotate(
+    "", xy=(dispatch[2], -0.3), xytext=(oldest, -0.3), arrowprops=dict(arrowstyle="<->", color=R["consequence"], lw=1.1, shrinkA=0, shrinkB=0)
+)
+ax.text(
+    (oldest + dispatch[2]) / 2, -0.42, f"age at dispatch 3: {dispatch[2] - oldest:.1f} ms", ha="center", va="top", fontsize=9, color=R["consequence"]
+)
+ax.annotate(
+    f"arrives {dispatch[0] - sweep:.1f} ms\nbefore dispatch 1",
+    xy=(sweep, 0.56),
+    xytext=(sweep - 9, 0.92),
+    ha="right",
+    va="center",
+    fontsize=9,
+    color=R["structural"],
+    linespacing=1.0,
+    arrowprops=dict(arrowstyle="->", color=R["structural"], lw=0.9),
+)
+ax.set_yticks([3.5, 0.9], ["camera", "LiDAR"])
+ax.set_ylim(-1.0, 4.6)
+ax.set_xlim(-age0 - 1, dispatch[2] + 16)
+ax.tick_params(axis="y", length=0)
+ax.grid(False)
+for side in ("left", "right", "top"):
+    ax.spines[side].set_visible(False)
+ax.set_xlabel("Time from the first capture (ms)")
+plt.show()
+plt.close(fig)
+```
+
+:::
 
 Row five of the stopping budget applies at dispatch. Suppose instead that a fresh sector finishes processing just as perception dispatches the camera observation. The camera uses its full `{python} LidarAge.t_camera_str` allocation, with clock error charged separately to localization. For the oldest required LiDAR return to meet the same limit, extra acquisition and host processing must fit within the `{python} LidarAge.slack_stream_str` left by the single-beam calculation. A sector that first arrives at dispatch still needs processing.
 

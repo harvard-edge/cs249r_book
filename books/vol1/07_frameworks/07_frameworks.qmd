@@ -4610,6 +4610,48 @@ Calling `loss.backward()`\index{Backward pass!triggering gradient computation} e
 
 After backward fills the parameter `.grad` buffers, `optimizer.step()` reads those gradients, updates the parameters, and advances any optimizer state. Backward itself computes gradients without applying that update, and the optimizer state the update reads is part of training memory, not of the backward pass.
 
+@Fig-backward-dependencies traces these products for the two weight matrices and shows which saved values each one reads.
+
+::: {#fig-backward-dependencies fig-env="figure" fig-pos="htb" fig-cap="**Backward pass of the two-layer network**: Green arrows carry gradients from the loss toward the input. Each blue box is a tensor kept from the forward pass, and its arrow points to an operation that reads it. The hidden activations `h` appear twice because two operations read them. The logit gradient feeds two products, one for the weight gradient `dW2` and one for the hidden gradient `dh`. After the ReLU mask, `dz1` feeds the product for `dW1`. The pass stops there because `x` needs no gradient. Bias gradients are omitted." fig-alt="Dependency diagram read from left to right. The logit gradient dlogits points to two products. The upper one reads saved h and gives dW2. The lower one reads W2 and gives dh. The hidden gradient dh points to the ReLU mask, which reads saved h and gives dz1. A last product reads saved x and gives dW1. A dashed gray arrow from dz1 ends at a box reading dx not computed."}
+
+```{.tikz}
+\begin{tikzpicture}[font=\sffamily\footnotesize,
+  op/.style={draw=black!60,fill=white,line width=0.75pt,rounded corners=2pt,align=center,
+    minimum width=25mm,minimum height=9mm,inner sep=2pt},
+  grad/.style={op,draw=GreenLine,fill=GreenFill,minimum width=15mm},
+  saved/.style={op,draw=BlueLine,fill=BlueFill,minimum width=15mm,minimum height=6.5mm},
+  flow/.style={-latex,draw=GreenLine,line width=1pt},
+  read/.style={-latex,draw=BlueLine,line width=0.8pt}]
+% gradient path along the lower row
+\node[grad] (DL) at (0,0) {dlogits};
+\node[grad,minimum width=20mm] (DH) at (3.3,0) {dh = dlogits\\@ W2.T};
+\node[op,minimum width=17mm] (RM) at (6.2,0) {ReLU mask};
+\node[grad,minimum width=11mm] (DZ) at (8.5,0) {dz1};
+% weight gradients on the upper row
+\node[grad,minimum width=25mm] (D2) at (3.3,1.9) {dW2 = h.T\\@ dlogits};
+\node[grad,minimum width=25mm] (D1) at (8.5,1.9) {dW1 = x.T\\@ dz1};
+% tensors kept from the forward pass
+\node[saved] (SH) at (3.3,3.5) {saved h};
+\node[saved] (SX) at (8.5,3.5) {saved x};
+\node[saved] (SW) at (3.3,-1.6) {W2};
+\node[saved] (SM) at (6.2,-1.6) {saved h};
+% stop at the input
+\node[op,draw=black!45,dashed,text=black!65,minimum width=17mm] (DX) at (8.5,-1.6) {dx not\\computed};
+\draw[flow] (DL)--(DH);
+\draw[flow] (DL.north)|-(D2.west);
+\draw[flow] (DH)--(RM);
+\draw[flow] (RM)--(DZ);
+\draw[flow] (DZ)--(D1);
+\draw[read] (SH)--(D2);
+\draw[read] (SX)--(D1);
+\draw[read] (SW)--(DH);
+\draw[read] (SM)--(RM);
+\draw[-latex,dashed,black!45,line width=0.8pt] (DZ)--(DX);
+\end{tikzpicture}
+```
+
+:::
+
 ### Memory traffic {#sec-ml-frameworks-anatomy-memory-traffic-c42b}
 
 The forward and backward rules tell us which products to count and which buffers each operation reads and writes. For the core operators in @sec-ml-frameworks-anatomy-forward-pass-7a1c and @sec-ml-frameworks-anatomy-backward-pass-3e9d, we omit input generation, gradient clearing, bias additions and reductions, optimizer updates, and allocator bookkeeping. Each matrix multiplication reads two operands and writes one result. For the loss, the model counts log-softmax and negative log likelihood together as one operation per pass.

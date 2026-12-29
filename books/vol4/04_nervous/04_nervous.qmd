@@ -2905,7 +2905,69 @@ The lower bound depends on how often the permission path can admit a new chunk. 
 
 Suppose two successive proposals each use the full `{python} PartOneCoupledBudget.t_dispatch_to_admit_str` dispatch-to-admission allocation in @tbl-04-event-timing. The host finishes inference for the first chunk after `{python} PartOneCoupledBudget.t_chunk_str`. It starts the next inference `{python} PartOneCoupledBudget.t_chunk_period_str` after the first dispatch, when the first inference has finished but the first chunk has not yet been admitted. The two proposals overlap\index{Action chunking!overlapping proposal evaluations} for `{python} PartOneCoupledBudget.t_overlap_str`, during which the second inference runs while the first chunk completes its remaining steps to admission. If both pass, the permission path admits the two chunks at `{python} PartOneCoupledBudget.t_dispatch_to_admit_str` and `{python} PartOneCoupledBudget.t_second_admit_str` after the first dispatch. Their admissions are `{python} PartOneCoupledBudget.t_chunk_period_str` apart, so the second renews the `{python} PartOneCoupledBudget.t_lease_str` lease in time.
 
-If the host instead waits for the first admission before starting the second, the gap between admissions becomes `{python} PartOneCoupledBudget.t_dispatch_to_admit_str` and the lease expires first. Even with overlap, the gap grows if the first proposal takes less time to admit than the second. The `{python} PartOneCoupledBudget.t_renewal_jitter_str` jitter allowance is a target for that variation. The permission path must still handle late, dropped, or corrupt proposals. To check the renewal assumption under load, engineers must time the gaps between successful admissions.
+If the host instead waits for the first admission before starting the second, the gap between admissions becomes `{python} PartOneCoupledBudget.t_dispatch_to_admit_str` and the lease expires first, as @fig-04-overlapping-renewal shows. Even with overlap, the gap grows if the first proposal takes less time to admit than the second. The `{python} PartOneCoupledBudget.t_renewal_jitter_str` jitter allowance is a target for that variation. The permission path must still handle late, dropped, or corrupt proposals. To check the renewal assumption under load, engineers must time the gaps between successful admissions.
+
+::: {#fig-04-overlapping-renewal fig-env="figure" fig-pos="htb" fig-cap="**Overlapping and waiting proposals**: Both panels use the full `{python} PartOneCoupledBudget.t_dispatch_to_admit_str` allocation for each proposal and the same `{python} PartOneCoupledBudget.t_lease_str` lease. In the top panel, the second proposal starts `{python} PartOneCoupledBudget.t_chunk_period_str` after the first and is admitted while the lease still runs. In the bottom panel, it waits for the first admission, and the lease expires before the next chunk is admitted." fig-alt="Two timelines in milliseconds after the first dispatch, each with rows for proposal 1, proposal 2, and the lease that starts when proposal 1 is admitted. Top: the proposals overlap for `{python} PartOneCoupledBudget.t_overlap_str`, and the second admission, at `{python} PartOneCoupledBudget.t_second_admit_str`, falls inside the lease. Bottom: proposal 2 starts only when proposal 1 is admitted, and its own admission falls just after the lease ends."}
+
+```{python}
+#| echo: false
+#| label: plot-04-overlapping-renewal
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ OVERLAPPING VERSUS WAITING PROPOSALS (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-04-overlapping-renewal in @sec-nervous-coupled-budget.
+# │ Goal:    Show why renewal needs overlapping proposals.
+# │ Show:    dispatch-to-admission bars, the lease, and the second admission.
+# │ How:     Every time is read from PartOneCoupledBudget.
+# │ Provenance: Durations come from mlsysim through PartOneCoupledBudget.
+# │             Epistemic: modeled full allocations, not a measured trace.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import viz
+from mlsysim.core.units import *
+from mlsysim.fmt import check
+import matplotlib.pyplot as plt
+
+R = viz.VOL4_ROLES
+ms = lambda q: q.to(millisecond).magnitude
+path, period, lease = ms(PartOneCoupledBudget.t_dispatch_to_admit), ms(PartOneCoupledBudget.t_chunk_period), ms(PartOneCoupledBudget.t_lease)
+check(period + path < path + lease < 2 * path, "Overlap must renew in time, and waiting must not")
+
+viz.set_book_style()
+fig, axes = plt.subplots(2, 1, figsize=(6.2, 4.6), sharex=True, gridspec_kw=dict(hspace=0.42))
+for ax, start, title in ((axes[0], period, "Second proposal overlaps the first"), (axes[1], path, "Second proposal waits for the first admission")):
+    second = start + path
+    for row, left, label in ((2, 0, "proposal 1"), (1, start, "proposal 2")):
+        ax.barh(row, path, left=left, height=0.56, color=viz.timing_strip._tint(R["proposal"], 0.22), ec=R["proposal"], lw=1, zorder=3)
+        ax.text(left + path / 2, row, f"{path:.1f} ms", ha="center", va="center", color=R["proposal"], fontsize=9, zorder=4)
+    ax.barh(0, lease, left=path, height=0.56, color=viz.timing_strip._tint(R["structural"], 0.22), ec=R["structural"], lw=1, zorder=3)
+    ax.text(path + lease / 2, 0, f"{lease:.0f} ms", ha="center", va="center", color=R["structural"], fontsize=9, zorder=4)
+    if second > path + lease:
+        ax.barh(0, second - path - lease, left=path + lease, height=0.56, color=R["consequence"], lw=0, zorder=3)
+        ax.text(
+            second + 1.5, 0, f"no lease\n{second - path - lease:.1f} ms", ha="left", va="center", color=R["consequence"], fontsize=9, linespacing=1.0
+        )
+    else:
+        ax.axvspan(start, path, color=viz.timing_strip._tint(R["proposal"], 0.12), lw=0, zorder=0)
+        ax.text(start - 1.5, 1, f"overlap {path - start:.1f} ms", ha="right", va="center", color=R["proposal"], fontsize=9)
+    for t, label in ((path, "first admission"), (second, "second admission")):
+        ax.plot([t, t], [-0.45, 2.5], color=R["neutral"], lw=1, ls=(0, (4, 3)), zorder=5)
+        ax.text(t, 2.55, label, ha="center", va="bottom", color=R["neutral"], fontsize=9)
+    ax.set_title(title, loc="left", fontsize=10, pad=16)
+    ax.set_yticks([2, 1, 0], ["proposal 1", "proposal 2", "lease"])
+    ax.set_ylim(-0.5, 2.6)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(False)
+    for side in ("left", "right", "top"):
+        ax.spines[side].set_visible(False)
+axes[1].set_xlim(0, 2 * path + 18)
+axes[1].set_xlabel("Time after the first dispatch (ms)")
+plt.show()
+plt.close(fig)
+```
+
+:::
 
 ::: {.column-margin}
 <!-- fig-alt hand-types 55, 60, and 121.4 ms; PartOneCoupledBudget guards them.
