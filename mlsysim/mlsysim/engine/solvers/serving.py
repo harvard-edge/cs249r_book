@@ -80,6 +80,14 @@ from ...core._validation import (
 from mlsysim.core._rounding import exceeds, floor_count
 
 
+def _validate_decoder(model: TransformerWorkload) -> None:
+    """Decode needs a transformer whose work is measured per token."""
+    if not isinstance(model, TransformerWorkload):
+        raise TypeError("model must be a TransformerWorkload for autoregressive serving")
+    if model.inference_flops is not None and model.inference_flops_tokens != 1:
+        raise ValueError(f"{model.name}: autoregressive serving requires per-token inference_flops")
+
+
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
     """Return elapsed request time at a fixed inter-token latency.
 
@@ -319,13 +327,12 @@ class ServingModel(ForwardModel):
         """
         precision, bpp = resolve_precision(precision)
 
-        if not isinstance(model, TransformerWorkload):
-            raise TypeError("model must be a TransformerWorkload for autoregressive serving")
+        _validate_decoder(model)
+        if draft_model is not None:
+            _validate_decoder(draft_model)
         if not isinstance(network_bandwidth, pint.Quantity):
             raise TypeError("network_bandwidth must be a quantity with bandwidth units such as GB/s")
 
-        # Decode needs the work of one token. An entry that lists the work of a whole
-        # reference sequence would be charged once per token and be wildly high.
         limit = getattr(model, "context_length", None)
         if limit and seq_len > limit:
             warnings.warn(
@@ -333,9 +340,6 @@ class ServingModel(ForwardModel):
                 "The time and memory are extrapolated, and the model was not trained for this length.",
                 stacklevel=2,
             )
-        for decoder in (model, draft_model):
-            if decoder is not None and decoder.inference_flops is not None and decoder.inference_flops_tokens != 1:
-                raise ValueError(f"{decoder.name}: autoregressive serving requires per-token inference_flops")
         validate_count(seq_len, f"seq_len ({seq_len})")
         validate_count(batch_size, f"batch_size ({batch_size})")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
@@ -953,7 +957,7 @@ class ContinuousBatchingModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            The model being served (layers, heads, hidden_dim, kv_heads).
+            Autoregressive model with a per-token work estimate.
         hardware : HardwareNode
             The accelerator (HBM capacity/bandwidth, dispatch tax).
         max_seq_len : int
@@ -1029,6 +1033,7 @@ class ContinuousBatchingModel(ForwardModel):
         """
         from ...physics import calc_expected_paged_kv_tokens
 
+        _validate_decoder(model)
         validate_count(max_seq_len, "max_seq_len")
         validate_count(max_batch_size, "max_batch_size")
         validate_count(page_size, "page_size")
