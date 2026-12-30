@@ -113,5 +113,6 @@ and per-run records.
 types (H100, H200, B200, B300, A100 and L4), and how well the roofline predicts
 transformer kernels with them. `public-serving/` compares MLSys·im's prefill and decode
 predictions with public InferenceX measurements of Llama-3.3-70B, first as shipped and
-with added inputs, and then on H200 and B200 with the inputs measured in `gpu-kernels/`.
-Their READMEs link to the plans, scripts and per-run records.
+with added inputs such as the time per layer from `gpu-tp-decode/`, and then on H200
+and B200 with the inputs measured in `gpu-kernels/`. Their READMEs link to the plans,
+scripts and per-run records.

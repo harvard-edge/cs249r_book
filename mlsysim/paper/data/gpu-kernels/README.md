@@ -3,13 +3,14 @@
 MLSys·im predicts a kernel's time from two hardware numbers: memory bandwidth, and a compute rate scaled
 by an efficiency. This study measures both on 28 rented GPUs of six types, then checks how well the
 roofline predicts transformer kernels with the measured numbers. It uses MLSys·im 0.3.3 at commit
-cf0eee281e. This folder has the summary tables. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/e541571c7c9fc66d460f35e8ed5b37206544a69e/mlsysim/paper/data/serving-and-kernels) has the plan, rules,
+cf0eee281e. This folder has the summary tables. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/40aec19b3dfd49172733c459b6d213a35d16a8ba/mlsysim/paper/data/serving-and-kernels) has the plan, rules,
 predictions, scripts, per-run records and every result.
 
 ## Bandwidth and compute rate
 
-Medians over the cards. Read bandwidth is `torch.sum` over 16 GiB. The fp32 to fp8 columns are
-efficiencies: the mean rate of square matrix multiplies of size 8,192 and 16,384, over the registry rate.
+Medians over the cards. Read bandwidth is measured with `torch.sum` over 16 GiB. The fp32 to fp8
+columns are efficiencies: the mean rate of square matrix multiplies of size 8,192 and 16,384, over the
+registry rate.
 
 | GPU | Cards | Read GB/s | Share of registry | fp32 | tf32 | bf16 | fp8 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -22,11 +23,13 @@ efficiencies: the mean rate of square matrix multiplies of size 8,192 and 16,384
 
 - MLSys·im's default efficiency is 0.5. Every measured efficiency except the L4's is above it. The L4
   runs at its 72 W power cap and reaches 0.30 in fp32.
+- The A100 has no fp8 support, so its fp8 cell is n/a.
 - "No entry" means the registry has no rate for that precision, so `peak_for_precision` returns the
   device's `peak_flops`. On the B300 that is 2,250 TFLOP/s for fp32 and tf32, and the measured rates are
   66 and 722. `compute_rates.csv` has the measured rates beside the datasheet rates.
 - The profiler's own kernel time gives the same read bandwidth to within 0.5% on every GPU where it
-  recorded kernels. BabelStream's Dot, which reports its fastest iteration, is 1.2% lower to 7.4% higher.
+  recorded kernels. BabelStream's Dot, which reports its fastest iteration, is 1.2% lower to 7.4% higher
+  than the read bandwidth.
 - Kernels under 5 ms are timed as replays of a CUDA graph and longer ones with CUDA events. The plan had
   this line at 50 µs. It was moved after the first A100 pilot, where events read up to 3.1 times the
   kernel's own time.
@@ -66,7 +69,8 @@ so the error grows.
 
 The A100s came with two power limits. The 400 W cards match the registry's TDP. In tf32, fp16 and bf16
 the best 400 W card has a lower efficiency than the worst 500 W card. On the largest matrix multiplies
-the 400 W cards take 9 to 13% longer, and their lower clock accounts for that to within about 1%.
+in these precisions the 400 W cards take 9 to 13% longer, and their lower clock accounts for that to
+within about 1%.
 
 | Power limit | Cards | Read GB/s | fp32 | tf32 | fp16 | bf16 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,6 +103,8 @@ rates for the L4, and nothing else these tables use is different. With those rat
   On each of the H100, H200 and B200 it used its Flash backend for all but 2 of its 132 attention points.
   Those two ran on cuDNN, and the prefill one was faster (13.4 µs in bf16 on the H100, against 20.5 µs
   for the same size in fp16 on Flash).
+- Two decode attention points do not fit in the L4's memory and were skipped, so decode attention has 646
+  points.
 - The registry predictions, the grid and the analysis were frozen before the main runs. Two of the three
   400 W A100 sessions, and the split by power limit, were added after the first A100 results.
 - Copies ran 1.6 times slower inside a CUDA graph on the H200 and 2.2 times slower on the B200. This was
@@ -124,7 +130,8 @@ rates for the L4, and nothing else these tables use is different. With those rat
 The archive's `tools/build_tables.py` builds these files from its frozen results.
 `tests/paper/test_kernel_and_serving_data.py` checks the tables above against them.
 
-BabelStream numbers are based on BabelStream v5.0 with non-default array sizes.
+BabelStream numbers are based on BabelStream v5.0 with non-default array sizes. Its license asks that
+results from runs outside its Run Rules be labelled this way.
 [BabelStream](https://github.com/UoB-HPC/BabelStream) is by the University of Bristol HPC group. The
 uBenchX values come from the mem_bw test of uBenchX, the microbenchmark suite of
 [InferenceX](https://github.com/SemiAnalysisAI/InferenceX) by SemiAnalysis, under Apache 2.0.

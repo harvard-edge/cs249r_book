@@ -6,7 +6,7 @@ official InferenceX results from its public API, from October 2025, with vLLM an
 H200, B200, MI300X and MI325X. They are used under Apache 2.0, and SemiAnalysis confirmed by email that
 the license covers this data. Thanks to the InferenceX team. The study uses MLSys·im 0.3.3 at commit
 cf0eee281e. The plan, the code and the predictions without a fitted input were frozen before the
-comparison ran. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/e541571c7c9fc66d460f35e8ed5b37206544a69e/mlsysim/paper/data/serving-and-kernels) has them, with every result.
+comparison ran. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/40aec19b3dfd49172733c459b6d213a35d16a8ba/mlsysim/paper/data/serving-and-kernels) has them, with every result.
 
 ## One GPU: H200, B200, MI300X and MI325X
 
@@ -46,8 +46,8 @@ bandwidth, the median TPOT errors are 21%, 29% and 35%. As shipped they are 59%,
 
 The last comparison takes bandwidth and fp8 efficiency from `../gpu-kernels`, so no input is fitted on
 the InferenceX measurements. The time per layer is still the one from `../gpu-tp-decode`. The rules were
-frozen before the kernels were measured. It covers the rows on one H200 or B200, and each cell is the
-median error:
+frozen before the kernels were measured. The comparison covers the rows on one H200 or B200, and each
+cell is the median error:
 
 | Metric | Rows | As shipped | With the time per layer | And uBenchX bandwidth | And efficiency fitted on serving data | Time per layer and kernel-measured inputs |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ median error:
   designed.
 - At cf0eee281e the registry has no fp8 rate for the MI325X, so its predictions use the fp16 peak. The
   registry in MLSys·im 0.4.1 has one. With it, the first three rows of the one-GPU table give a TTFT of
-  0.53 of the measurement and a median error of 44%. TPOT and the H200 and B200 table don't change.
+  0.53 of the measurement and a median error of 44%. TPOT and the H200 and B200 table do not change.
 - The kernel-measured GPUs are different machines from the ones InferenceX used.
 - Rough ratios for some rows outside the study window had been seen before the freeze, so the as-shipped
   TPOT level was partly known in advance.
