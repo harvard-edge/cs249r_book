@@ -38,7 +38,7 @@ Welcome to Module 09! You'll implement spatial operations that transform machine
 ## 🎯 Learning Objectives
 By the end of this module, you will:
 1. Implement `Conv2d` with explicit 7-nested loops to quantify its $\mathcal{O}(B \cdot C_{\text{out}} \cdot H_{\text{out}} \cdot W_{\text{out}} \cdot K_h \cdot K_w \cdot C_{\text{in}})$ computational complexity.
-2. Build pooling operations (`MaxPool2d` and `AvgPool2d`) for spatial downsampling and translation invariance.
+2. Build pooling operations (`MaxPool2d` and `AvgPool2d`) for spatial downsampling and tolerance to small shifts.
 3. Formulate `BatchNorm2d` with running statistics tracking and a three-route backward derivation (direct, mean, and variance paths) across mini-batch axes.
 4. Compose complete convolutional pipelines (`SimpleCNN`) demonstrating $>139\times$ parameter efficiency over dense networks.
 
@@ -258,7 +258,7 @@ $$32 \times 64 \times 224 \times 224 \times 3 \times 3 \times 3 = \mathbf{2{,}77
 """
 
 # %% [markdown]
-"""
+r"""
 ### Shared Input Validation
 
 All spatial operations (Conv2d, MaxPool2d, AvgPool2d) require 4D inputs shaped
@@ -907,7 +907,7 @@ if __name__ == "__main__":
     test_unit_conv2d_convolve_loops()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Conv2d Forward (Composition)
 
 This test validates the complete `forward` method that composes all helpers
@@ -1093,7 +1093,7 @@ $$\mathbf{Y}_{\text{max}} = \begin{bmatrix} 6 & 8 \\ 9 & 7 \end{bmatrix}, \qquad
 
 | Advantage | Systems Rationale | Trade-off / Cost |
 | :--- | :--- | :--- |
-| **Translation Invariance** | Small pixel shifts often leave the window maximum unchanged | Loses precise spatial localization |
+| **Tolerance to Small Shifts** | With max pooling, a shift that keeps the peak inside its window leaves the output unchanged | Loses precise spatial localization |
 | **Compute Reduction** | Halves spatial dimensions, cutting subsequent FLOPs by $4\times$ | Small objects (< pooling window) may be lost |
 | **Zero Learnable Parameters** | Aggregates without adding weights or optimizer states | Backward still needs each window's argmax, so something has to store it or find it again |
 
@@ -1733,7 +1733,7 @@ class AvgPool2d:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AvgPool2d Output Shape
 
 This test validates that `_compute_pool_output_shape` correctly computes
@@ -1851,7 +1851,7 @@ For each feature channel $c \in \{0, \dots, C-1\}$, across a mini-batch $\mathca
 | **Running Stats Update** | Updated dynamically via exponential moving average | Frozen, strictly read-only |
 | **Sample Coupling** | Predictions depend on other samples in the batch | Each sample is normalized independently |
 | **Single-Sample ($B=1$)** | Statistics describe one image rather than the data distribution, so they swing sample to sample | Fully deterministic and mathematically stable |
-| **Backward Pass Path** | 3 coupled gradient paths through $\mu$ and $\sigma^2$ | 1 direct path: $\frac{\partial \mathcal{L}}{\partial x} = \frac{\gamma}{\sigma_{\text{run}}} \frac{\partial \mathcal{L}}{\partial y}$ |
+| **Backward Pass Path** | 3 coupled gradient paths through $\mu$ and $\sigma^2$ | 1 direct path: $\frac{\partial \mathcal{L}}{\partial x} = \frac{\gamma}{\sqrt{\sigma_{\text{run}}^2 + \epsilon}} \frac{\partial \mathcal{L}}{\partial y}$ |
 
 The $B=1$ row is usually justified by saying the variance across the batch is zero. That holds for `BatchNorm1d` on vectors, which have no spatial extent to reduce over. It does not hold here. This layer reduces over axes $(0, 2, 3)$, so at $B=1$ a single $8 \times 8$ feature map still supplies $N = 1 \cdot 8 \cdot 8 = 64$ samples per channel, the per-channel variance is perfectly finite, and the output comes out with unit standard deviation exactly as it should. The real problem is different and no less fatal. Those statistics characterize one image rather than the data distribution, so a bright image and a dark one get divided by different constants and the network sees neither the way it was trained to see it. Eval mode fixes that by normalizing every sample with the same frozen running statistics, which is why single-sample inference always runs in eval mode.
 """
@@ -2146,7 +2146,7 @@ class BatchNorm2d:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d._validate_input
 
 **What we're testing**: Input shape validation catches common mistakes
@@ -2164,6 +2164,13 @@ def test_unit_batchnorm2d_validate_input() -> None:
     # Valid 4D input should not raise
     x_valid = Tensor(rng.standard_normal((2, 16, 8, 8)))
     bn._validate_input(x_valid)  # Should pass silently
+
+    # 2D input should raise
+    try:
+        bn._validate_input(Tensor(rng.standard_normal((2, 16))))
+        assert False, "Should have raised ValueError for 2D input"
+    except ValueError as e:
+        assert "2D" in str(e), f"Error should mention 2D, got: {e}"
 
     # 3D input should raise
     try:
@@ -2185,7 +2192,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_validate_input()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d._get_stats
 
 **What we're testing**: Statistics computation in training vs eval mode
@@ -2211,13 +2218,19 @@ def test_unit_batchnorm2d_get_stats() -> None:
     assert not np.allclose(bn.running_mean, running_mean_before), \
         "Running mean should be updated in training mode"
 
+    assert np.allclose(bn.running_var, 0.9 * 1.0 + 0.1 * np.asarray(var)), \
+        "Running variance should move 10% of the way from 1 to the batch variance"
+
     # Eval mode: should return running stats (frozen)
     bn.eval()
     running_mean_snapshot = bn.running_mean.copy()
+    running_var_snapshot = bn.running_var.copy()
     mean_eval, var_eval = bn._get_stats(x)
 
     assert np.allclose(mean_eval, running_mean_snapshot), \
         "Eval mode should return running mean"
+    assert np.allclose(var_eval, running_var_snapshot), \
+        "Eval mode should return running variance"
     assert np.allclose(bn.running_mean, running_mean_snapshot), \
         "Running mean should not change in eval mode"
 
@@ -2227,7 +2240,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_get_stats()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d
 
 This test validates batch normalization implementation.
@@ -2318,7 +2331,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d Gradients
 
 **What we're testing**: That gamma and beta receive gradients, and that the
@@ -2408,7 +2421,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_gradients()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Pooling Operations
 
 This test validates both max and average pooling implementations.
@@ -2478,7 +2491,25 @@ def test_unit_pooling() -> None:
     expected_shape = (1, 1, 3, 3)
     assert out4.shape == expected_shape, f"Overlapping pool expected {expected_shape}, got {out4.shape}"
 
-    # Test 5: No parameters in pooling layers
+    # Test 5: Backward passes, on overlapping windows so shared cells must add up.
+    # The four outputs receive gradients 1, 2, 3 and 4.
+    print("  Testing pooling gradients...")
+    image = [[[[1.0, 2.0, 3.0], [4.0, 9.0, 5.0], [6.0, 7.0, 8.0]]]]
+    upstream = Tensor([[[[1.0, 2.0], [3.0, 4.0]]]])
+
+    x_max = Tensor(image, requires_grad=True)
+    (MaxPool2d(kernel_size=2, stride=1)(x_max) * upstream).sum().backward()
+    # The 9 in the center wins all four windows, so it collects 1 + 2 + 3 + 4
+    assert np.allclose(x_max.grad, [[[[0, 0, 0], [0, 10, 0], [0, 0, 0]]]]), \
+        f"MaxPool gradient should go only to each window's maximum, got {x_max.grad}"
+
+    x_avg = Tensor(image, requires_grad=True)
+    (AvgPool2d(kernel_size=2, stride=1)(x_avg) * upstream).sum().backward()
+    expected_grad = np.array([[[[1, 3, 2], [4, 10, 6], [3, 7, 4]]]]) / 4
+    assert np.allclose(x_avg.grad, expected_grad), \
+        f"AvgPool gradient should be shared equally by each window, expected {expected_grad}, got {x_avg.grad}"
+
+    # Test 6: No parameters in pooling layers
     print("  Testing parameter counts...")
     assert len(maxpool.parameters()) == 0, "MaxPool should have no parameters"
     assert len(avgpool.parameters()) == 0, "AvgPool should have no parameters"
@@ -2517,8 +2548,8 @@ The activation column counts elements, not bytes. Summing it gives $3{,}072 + 16
 
 | Subsystem / Layer | CNN Architecture (`SimpleCNN`) | Dense Equivalent (`Linear` MLP) | Parameter Savings |
 | :--- | :--- | :--- | :--- |
-| **Stage 1** | `Conv2d(3, 16, 3, p=1)`: 448 params | `Linear(3072, 1000)`: 3,073,000 params | **$6{,}859\times$ fewer parameters** |
-| **Stage 2** | `Conv2d(16, 32, 3, p=1)`: 4,640 params | `Linear(1000, 500)`: 500,500 params | **$107\times$ fewer parameters** |
+| **Stage 1** | `Conv2d(3, 16, 3, padding=1)`: 448 params | `Linear(3072, 1000)`: 3,073,000 params | **$6{,}859\times$ fewer parameters** |
+| **Stage 2** | `Conv2d(16, 32, 3, padding=1)`: 4,640 params | `Linear(1000, 500)`: 500,500 params | **$107\times$ fewer parameters** |
 | **Classification Head** | `Linear(2048, 10)`: 20,490 params | `Linear(500, 10)`: 5,010 params | Tailored feature routing |
 | **Total Parameters** | **25,578 parameters** | **3,578,510 parameters** | **$>139\times$ parameter reduction** |
 | **Parameter Buffer** | $\mathbf{\approx 102\text{ KB}}$ (L1/L2 cache resident) | $\mathbf{\approx 14.3\text{ MB}}$ (spills to DRAM) | Dramatically reduced memory bandwidth |
@@ -2638,7 +2669,7 @@ class SimpleCNN:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SimpleCNN Integration
 
 This test validates that spatial operations work together in a complete CNN architecture.
@@ -2697,7 +2728,7 @@ if __name__ == "__main__":
     test_unit_simple_cnn()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Spatial Operation Performance
 
 Let's understand ONE key systems concept: **computational complexity and memory trade-offs in spatial operations**.
@@ -2762,6 +2793,13 @@ def analyze_convolution_complexity() -> None:
 if __name__ == "__main__":
     analyze_convolution_complexity()
 
+# %% [markdown]
+r"""
+### Pooling: What Survives Downsampling
+
+Pooling throws positions away on purpose. This cell passes a small cross-shaped pattern through max and average pooling at two window sizes and prints the result, so you can see which one keeps a sharp edge and which one blurs it.
+"""
+
 # %% nbgrader={"grade": false, "grade_id": "pooling-analysis", "solution": false}
 def analyze_pooling_effects() -> None:
     """📊 Analyze pooling's impact on spatial dimensions and features."""
@@ -2808,7 +2846,7 @@ if __name__ == "__main__":
     analyze_pooling_effects()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -2837,10 +2875,6 @@ def test_module() -> None:
     test_unit_conv2d_convolve_loops()
     test_unit_conv2d()
 
-    # BatchNorm2d helper tests
-    test_unit_batchnorm2d_validate_input()
-    test_unit_batchnorm2d_get_stats()
-
     # MaxPool2d helper tests
     test_unit_maxpool2d_output_shape()
     test_unit_maxpool2d_loops()
@@ -2848,6 +2882,10 @@ def test_module() -> None:
     # AvgPool2d helper tests
     test_unit_avgpool2d_output_shape()
     test_unit_avgpool2d_loops()
+
+    # BatchNorm2d helper tests
+    test_unit_batchnorm2d_validate_input()
+    test_unit_batchnorm2d_get_stats()
 
     # Remaining unit tests
     test_unit_batchnorm2d()

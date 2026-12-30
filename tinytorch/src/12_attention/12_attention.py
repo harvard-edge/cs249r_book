@@ -64,7 +64,7 @@ from tinytorch.core.attention import scaled_dot_product_attention, MultiHeadAtte
 r"""
 ## 📋 Module Dependencies
 
-**Prerequisites**: Modules 01 (Tensor), 02 (Activations), and 03 (Layers) must be complete. Module 11 produces this module's input vectors conceptually but is not imported.
+**Prerequisites**: Modules 01 (Tensor), 02 (Activations), 03 (Layers), and 06 (Autograd) must be complete. Attention never calls autograd by name, but its tests run `backward()` through the attention graph. Module 11 produces this module's input vectors conceptually but is not imported.
 
 **External Dependencies**:
 - `numpy`: fast array operations, lower-triangular (causal) masking, and benchmarking; provides `np.tril` and `np.broadcast_to` for causal masks
@@ -177,7 +177,9 @@ Each token makes three vectors. Its query says what it is looking for, its key s
 | **Attention Weights** | $A = \text{softmax}(S)$ | $(B, S, S)$ | $3 \cdot B \cdot S^2$ (exp + sum + div) | Stored for backward pass |
 | **Attended Output** | $Y = A V$ | $(B, S, d_k)$ | $2 \cdot B \cdot S^2 \cdot d_k$ | Feed-forward input buffer |
 
-$$\text{Total Attention FLOPs} = 4 \cdot B \cdot S^2 \cdot d_k \quad (\text{quadratic in sequence length } S)$$
+$$\text{Matrix-Product FLOPs} = 4 \cdot B \cdot S^2 \cdot d_k \quad (\text{quadratic in sequence length } S)$$
+
+The softmax adds the $3 \cdot B \cdot S^2$ in the table, which is small next to the two matrix products whenever $d_k$ is large.
 
 ---
 
@@ -194,7 +196,7 @@ Under causal masking, the attention matrix forms a lower-triangular probability 
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Scaled Dot-Product Attention
 
 Now let's implement the core attention mechanism that powers all transformer models. We'll build it from three small vectorized helpers (scores, scaling, masking) and then compose them, so each step of the O(n²) computation stays visible.
@@ -236,7 +238,7 @@ Step-by-Step Attention Computation:
 """
 
 # %% [markdown]
-"""
+r"""
 ### Computing Attention Scores
 
 The first step in attention is measuring how similar each query is to each key.
@@ -275,7 +277,7 @@ def _compute_attention_scores(Q: Tensor, K: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Attention Scores
 
 **What we're testing**: Q @ K^T produces correct similarity matrix shape and values
@@ -298,7 +300,7 @@ if __name__ == "__main__":
     test_unit_attention_scores()
 
 # %% [markdown]
-"""
+r"""
 ### Scaling Scores
 
 A dot product sums d_k independent products. For query/key entries with mean 0
@@ -340,7 +342,7 @@ def _scale_scores(scores: Tensor, d_k: int) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Score Scaling
 
 **What we're testing**: Scores are divided by sqrt(d_k) correctly
@@ -425,7 +427,7 @@ def _apply_mask(scores: Tensor, mask: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Causal Masking
 
 **What we're testing**: Future positions get set to negative infinity
@@ -444,13 +446,22 @@ def test_unit_apply_mask():
     assert np.isneginf(masked.data[0, 0, 1]), "Future position not masked"
     # Past positions should be unchanged
     assert np.allclose(masked.data[0, 0, 0], 1.0), "Past position was modified"
+
+    # A mask of 0 and -inf (the additive convention) must be refused, not misread
+    for bad_mask in ([[0.0, float("-inf")], [0.0, 0.0]], [[1, 0], [0, 0]]):
+        try:
+            _apply_mask(Tensor(np.ones((1, 2, 2))), Tensor([bad_mask]))
+        except ValueError:
+            continue
+        assert False, f"Should reject mask {bad_mask}"
+
     print("✅ Causal masking works correctly!")
 
 if __name__ == "__main__":
     test_unit_apply_mask()
 
 # %% [markdown]
-"""
+r"""
 ### Bringing It Together: Scaled Dot-Product Attention
 
 Now that you have seen each piece -- scoring, scaling, and masking -- let's compose
@@ -543,7 +554,7 @@ def scaled_dot_product_attention(Q: Tensor, K: Tensor, V: Tensor, mask: Optional
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Scaled Dot-Product Attention
 
 This test validates our complete attention mechanism works correctly with proper shape handling and masking.
@@ -660,7 +671,7 @@ Multi-head attention provides $H$ specialized, independent attention patterns wi
 """
 
 # %% [markdown]
-"""
+r"""
 ### Splitting Heads
 
 Multi-head attention processes the same data through multiple independent "heads."
@@ -678,7 +689,7 @@ Example with embed_dim=64, num_heads=8, head_dim=8:
 """
 
 # %% [markdown]
-"""
+r"""
 ### Merging Heads
 
 After each head computes its own attention independently, we need to recombine
@@ -915,7 +926,7 @@ class MultiHeadAttention:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Split Heads
 
 **What we're testing**: 3D to 4D reshape correctly separates embedding into heads
@@ -940,7 +951,7 @@ if __name__ == "__main__":
     test_unit_split_heads()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Merge Heads
 
 **What we're testing**: 4D to 3D reshape correctly recombines heads into embedding
@@ -969,7 +980,7 @@ if __name__ == "__main__":
     test_unit_merge_heads()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Multi-Head Attention (End-to-End)
 
 **What we're testing**: Configuration, parameter counting, shape preservation, and masking support
@@ -1063,7 +1074,7 @@ if __name__ == "__main__":
     test_unit_multihead_attention()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Attention Patterns in Action
 
 Let's test our complete attention system with realistic scenarios and visualize actual attention patterns.
@@ -1095,7 +1106,7 @@ Example Attention Patterns in Language:
    I → I (self-reference at end)
 ```
 
-The next cell only checks shapes, row sums, and masks on random weights. Patterns like these appear after training.
+The next cell checks shapes, row sums, and masks on random weights. Patterns like these appear after training.
 """
 
 # %%
@@ -1117,6 +1128,7 @@ def run_attention_scenarios():
     print(f"   Input shape: {embeddings.shape}")
     print(f"   Output shape: {attended.shape}")
     print(f"   Parameters: {len(mha.parameters())} tensors")
+    assert attended.shape == embeddings.shape, "Attention should preserve the input shape"
 
     # Scenario 2: Causal language modeling
     print("\n2. Causal Language Modeling:")
@@ -1130,6 +1142,13 @@ def run_attention_scenarios():
 
     print(f"   Masked output shape: {causal_output.shape}")
     print(f"   Causal mask applied: {mask.shape}")
+
+    # Change the last token. Under a causal mask no earlier output may move.
+    edited = Tensor(embeddings.data.copy())
+    edited.data[:, -1] += 1.0
+    edited_output = mha.forward(edited, mask)
+    assert np.allclose(edited_output.data[:, :-1], causal_output.data[:, :-1], atol=1e-5), \
+        "A future token changed an earlier output"
 
     # Scenario 3: Compare attention patterns
     print("\n3. Attention Pattern Analysis:")
@@ -1161,6 +1180,7 @@ def run_attention_scenarios():
         print(row_str)
 
     print(f"   Row sums: {weights.data[0].sum(axis=1).round(3)} (should be ~1.0)")
+    assert np.allclose(weights.data.sum(axis=-1), 1.0, atol=1e-5), "Each row of weights should sum to 1"
 
     # Scenario 4: Attention with masking visualization
     print("\n4. Causal Masking Effect:")
@@ -1177,6 +1197,7 @@ def run_attention_scenarios():
         print(row_str)
 
     print("   Notice: Upper triangle is zero (can't attend to future)")
+    assert np.all(np.triu(masked_weights.data[0], k=1) == 0), "Future positions should get zero weight"
 
     print("\n✅ All attention scenarios work correctly!")
 
@@ -1237,6 +1258,13 @@ def analyze_attention_complexity():
 if __name__ == "__main__":
     analyze_attention_complexity()
 
+# %% [markdown]
+r"""
+### Timing: Does the Clock Agree with the Formula?
+
+The arithmetic says doubling the sequence length should quadruple the work. This cell times a real forward pass at four lengths. At short lengths expect less than 4x, because fixed Python overhead still dominates.
+"""
+
 # %%
 def analyze_attention_timing():
     """📊 Measure attention computation time vs sequence length."""
@@ -1278,6 +1306,13 @@ def analyze_attention_timing():
 if __name__ == "__main__":
     analyze_attention_timing()
 
+# %% [markdown]
+r"""
+### Training Memory: The Matrix You Have to Keep
+
+At inference the attention matrix can be dropped as soon as the layer finishes. Training has to save it for the backward pass. The next cell estimates the two buffers involved, per head, as the sequence grows.
+"""
+
 # %%
 def analyze_attention_memory_overhead():
     """📊 Analyze memory overhead during training (forward + backward passes)."""
@@ -1301,7 +1336,7 @@ def analyze_attention_memory_overhead():
 
         print(f"{seq_len:7d} | {attention_matrix_mb:7.2f}MB | {saved_mb:16.2f}MB | {gradient_mb:6.2f}MB | {training_total_mb:12.2f}MB")
 
-    print("\n💡 KEY INSIGHT: Training roughly doubles attention's activation memory.")
+    print("\n💡 KEY INSIGHT: Training holds two matrices where inference holds one, before other intermediates.")
     print("   The softmax weights are saved for backward and their gradient is the same size.")
     print("   Optimizer state (Adam's two moments) scales with parameters, not sequence length.")
     print("🚀 For GPT-3 (96 layers x 96 heads, 2048 context): 16.78 MB per head becomes ~154.62 GB of saved weights per sequence!")
@@ -1340,7 +1375,7 @@ $$\text{Total Attention Activation Memory (all layers)} = B \times L \times H \t
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1419,8 +1454,8 @@ Comparing $H = 8$ heads of dimension $d_k = 64$ versus $H = 1$ head with $d_k = 
 
 **1. Parameter and FLOP Equivalence**:
 - **Parameter Count**:
-  - Multi-Head ($H = 8, d_k = 64$): $W_Q, W_K, W_V \in \mathbb{R}^{512 \times 512}$ plus $W_O \in \mathbb{R}^{512 \times 512} \implies 4 \times 512^2 = \mathbf{1{,}048{,}576\text{ parameters}}$.
-  - Single-Head ($H = 1, d_k = 512$): $W_Q, W_K, W_V, W_O \in \mathbb{R}^{512 \times 512} \implies 4 \times 512^2 = \mathbf{1{,}048{,}576\text{ parameters}}$.
+  - Multi-Head ($H = 8, d_k = 64$): $W_Q, W_K, W_V \in \mathbb{R}^{512 \times 512}$ plus $W_O \in \mathbb{R}^{512 \times 512}$, each with a bias of $512 \implies 4 \times (512^2 + 512) = \mathbf{1{,}050{,}624\text{ parameters}}$.
+  - Single-Head ($H = 1, d_k = 512$): $W_Q, W_K, W_V, W_O \in \mathbb{R}^{512 \times 512}$, with the same biases $\implies 4 \times (512^2 + 512) = \mathbf{1{,}050{,}624\text{ parameters}}$.
   - Parameter counts are **identical**.
 - **Compute FLOPs**:
   - Multi-Head $Q K^\top$: $8 \times (n \times 64 \times n) = n^2 \times 512$ multiply-accumulates ($2 n^2 d\text{ FLOPs}$).
@@ -1477,7 +1512,7 @@ Training requires caching activations during the forward pass to evaluate backwa
 - **Training**: Softmax weights $A$ must be retained in memory for the backward pass because the gradient of softmax depends on its forward output:
   $$\frac{\partial L}{\partial S_{i, j}} = A_{i, j} \left( \frac{\partial L}{\partial A_{i, j}} - \sum_k \frac{\partial L}{\partial A_{i, k}} A_{i, k} \right)$$
   During backward execution, the gradient tensor $\nabla_S$ of the same shape ($B \times H \times S \times S$) is also materialized.
-- **Training Overhead**: Training requires $\mathbf{2\times}$ the activation memory of inference for the attention matrix ($A$ retained + $\nabla_S$ allocated).
+- **Training Overhead**: These two buffers ($A$ retained and $\nabla_S$ allocated) take $\mathbf{2\times}$ the space of the one matrix inference needs. The graph also keeps other intermediates, so peak training memory is higher still.
 
 **2. Optimizer Memory Immunity**:
 - The attention matrix $A$ contains **$0$ trainable parameters**. It is a transient dynamic activation generated from input embeddings.
@@ -1490,7 +1525,7 @@ This immense activation footprint is why modern large-scale training pipelines e
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Attention Finds Relationships
 
 **What you built:** Attention mechanisms that let tokens interact with each other.
@@ -1549,7 +1584,7 @@ if __name__ == "__main__":
     demo_attention()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Attention
 
 Congratulations! You've built the attention mechanism that revolutionized deep learning!

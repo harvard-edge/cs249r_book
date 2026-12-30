@@ -159,7 +159,7 @@ $$\text{"hello"} \quad \xrightarrow{\text{encode}} \quad [3, 2, 4, 4, 5] \quad \
 | **Attention Matrix ($T \times T$)** | $25\text{M}$ entries per head | $\approx 1.7\text{M}$ entries per head | $1\text{M}$ entries per head |
 | **Relative Attention Compute** | **$25.0\times$ baseline** | **$1.7\times$ baseline** | **$1.0\times$ (fastest attention)** |
 
-BPE achieves the sweet spot: by spending a modest memory budget on a subword vocabulary, it shrinks sequence length by $\approx 3.8\times$, slashing quadratic attention compute while retaining universal coverage.
+BPE achieves the sweet spot: by spending a modest memory budget on a subword vocabulary, it shrinks sequence length by $\approx 3.8\times$, slashing quadratic attention compute while still spelling many unseen words from known pieces.
 """
 
 # %% [markdown]
@@ -259,7 +259,7 @@ class Tokenizer:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Base Tokenizer Interface
 
 This test validates our base tokenizer defines the correct interface for all implementations.
@@ -464,7 +464,7 @@ class CharTokenizer(Tokenizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Character Tokenizer
 
 This test validates our character tokenizer works correctly with vocabulary building, encoding, and decoding.
@@ -517,7 +517,7 @@ if __name__ == "__main__":
     test_unit_char_tokenizer()
 
 # %% [markdown]
-"""
+r"""
 Character tokenization provides a simple, robust foundation for text processing. The key insight is that with a small vocabulary (typically <100 characters), we can represent any text drawn from the characters the corpus contained; only a character the corpus never showed falls back to `<UNK>`, which the test above exercised with `'!'`.
 
 **Trade-offs**:
@@ -650,7 +650,7 @@ def _count_byte_pairs(word_tokens: Dict[str, List[str]], word_freq: Counter) -> 
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Count Byte Pairs
 
 **What we're testing**: Frequency-weighted pair counting across multiple words
@@ -773,7 +773,7 @@ def _merge_pair(word_tokens: Dict[str, List[str]], pair: Tuple[str, str]) -> str
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Merge Pair
 
 **What we're testing**: In-place merging of a specific pair across all word token lists
@@ -837,7 +837,7 @@ The complete `BPETokenizer` composes these primitives into an end-to-end tokeniz
 
 | Pipeline Stage | Method | Systems Operation | Algorithmic Role |
 | :--- | :--- | :--- | :--- |
-| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $\lvert\mathcal{V}\rvert = V_{\text{target}}$ |
+| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $\lvert\mathcal{V}\rvert$ reaches $V_{\text{target}}$ or no pairs remain |
 | **Encoding** | `encode(text)` | Sequential merge replay | Decomposes text to characters, then applies merges in exact learned order |
 | **Decoding** | `decode(tokens)` | Array lookup & join | Maps integer IDs to subword strings, resolving space boundaries |
 
@@ -1105,8 +1105,9 @@ class BPETokenizer(Tokenizer):
         4. Convert to token IDs
 
         EXAMPLE:
-        >>> tokenizer.encode("hello world")
-        [12, 45, 78]  # Token IDs after BPE merging
+        >>> tokenizer.train(["hello", "hello", "help"])  # built with vocab_size=20
+        >>> tokenizer.encode("hello help")
+        [14, 15]  # Each word was merged into a single token
 
         HINTS:
         - Use text.split() for simple word splitting
@@ -1151,8 +1152,8 @@ class BPETokenizer(Tokenizer):
         3. Clean up word boundaries and markers
 
         EXAMPLE:
-        >>> tokenizer.decode([12, 45, 78])
-        "hello world"  # Reconstructed text
+        >>> tokenizer.decode([14, 15])  # the IDs from encode's example
+        'hello help'
 
         HINTS:
         - Use id_to_token dictionary with Tokenizer.TOK_UNKNOWN as default
@@ -1181,7 +1182,7 @@ class BPETokenizer(Tokenizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BPE Tokenizer
 
 This test validates our BPE tokenizer learns merge rules and correctly encodes/decodes text.
@@ -1231,6 +1232,7 @@ def test_unit_bpe_tokenizer():
         tokens = tokenizer.encode(word)
         decoded = tokenizer.decode(tokens)
         assert decoded == word, "Known words must round-trip exactly"
+    assert len(tokenizer.encode("hello")) < len("hello"), "Merges should shorten a word seen in training"
 
     print("✅ BPE tokenizer works correctly!")
 
@@ -1264,7 +1266,7 @@ $$\mathbf{x} = \text{"tokenization"} \implies [\text{'t'}, \text{'o'}, \text{'k'
 | Principle | Algorithmic Mechanism | Systems Benefit |
 | :--- | :--- | :--- |
 | **Data-Driven Vocabulary** | Extracted from empirical co-occurrence statistics | No hand-crafted phonetic or grammatical rules required |
-| **Subword Decomposition** | Unseen compounds split into familiar morphemes | Eliminates catastrophic `<UNK>` information loss |
+| **Subword Decomposition** | Unseen compounds split into familiar morphemes | Avoids `<UNK>` whenever every character of the word appeared in training |
 | **Sequence Compression** | Common words collapse into $1$ token | Reduces downstream self-attention memory footprint by up to $(6)^2 = 36\times$ |
 | **Prefix & Suffix Discovery** | Naturally isolates common affixes (`un-`, `-ing`, `-tion`) | Shares semantic representations across inflected word forms |
 """
@@ -1419,7 +1421,7 @@ def analyze_tokenization(texts: List[str], tokenizer: Tokenizer) -> Dict[str, Un
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tokenization Utilities
 
 This test validates our utility functions for tokenizer creation, dataset processing, and analysis.
@@ -1450,6 +1452,11 @@ def test_unit_tokenization_utils():
     assert len(tokenized) == len(texts)
     assert all(len(seq) <= 10 for seq in tokenized)
 
+    # A limit shorter than the text must cut it, keeping the front
+    truncated = tokenize_dataset(texts, char_tokenizer, max_length=3)
+    assert truncated == [char_tokenizer.encode(text)[:3] for text in texts], \
+        f"max_length=3 should keep the first 3 tokens of each text, got {truncated}"
+
     # Test analysis
     stats = analyze_tokenization(texts, char_tokenizer)
     assert 'vocab_size' in stats
@@ -1463,7 +1470,7 @@ if __name__ == "__main__":
     test_unit_tokenization_utils()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Tokenization Trade-offs
 
 Let's understand the key systems concepts in tokenization: **vocabulary size vs sequence length trade-offs** and **memory implications**.
@@ -1520,7 +1527,7 @@ if __name__ == "__main__":
     analyze_tokenization_strategies()
 
 # %% [markdown]
-"""
+r"""
 ### Memory Profiling: Actual Tokenizer Memory Usage
 
 Let's measure the real memory footprint of different tokenization strategies. This is crucial for understanding resource requirements in production systems.
@@ -1587,7 +1594,7 @@ if __name__ == "__main__":
     analyze_tokenization_memory()
 
 # %% [markdown]
-"""
+r"""
 ### Performance Benchmarking: Encoding/Decoding Speed
 
 Speed matters in production! Let's measure how fast different tokenizers can process text.
@@ -1649,7 +1656,7 @@ if __name__ == "__main__":
     benchmark_tokenization_speed()
 
 # %% [markdown]
-"""
+r"""
 ### Scaling Analysis: How BPE Training Time Grows
 
 Understanding algorithmic complexity helps us predict performance on larger datasets.
@@ -1745,7 +1752,7 @@ Because attention scales **quadratically** with sequence length $T$ while embedd
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Let's test our complete tokenization system to ensure everything works together.
@@ -1859,7 +1866,7 @@ $$\text{Embedding Memory} = V \times D \times 4\text{ bytes} \quad (\texttt{floa
 ---
 
 ### Question 2: Sequence Length Compression & Quadratic Attention Scaling
-**Question**: The phrase `"machine learning"` is 16 raw characters. Your `CharTokenizer` yields $T_{\text{char}} = 16$ tokens; a trained BPE tokenizer yields 3 (`["machine", " learn", "ing"]`). Compression is linear, but what it buys downstream is not.
+**Question**: The phrase `"machine learning"` is 16 raw characters. Your `CharTokenizer` yields $T_{\text{char}} = 16$ tokens; a trained BPE tokenizer might yield 3 (`["machine ", "learn", "ing "]`, with the word-end space your tokenizer uses). Compression is linear, but what it buys downstream is not.
 
 **Real-world context**: Transformer self-attention compute scales quadratically with sequence length,
 
@@ -1917,7 +1924,7 @@ while the KV cache written during autoregressive generation scales linearly in $
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Text Becomes Tokens
 
 **What you built:** Tokenizers that convert text into numerical sequences that neural networks can process.
@@ -1970,7 +1977,7 @@ if __name__ == "__main__":
     demo_tokenization()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Tokenization
 
 Congratulations! You've built a complete tokenization system for converting text to numerical representations!

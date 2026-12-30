@@ -118,7 +118,7 @@ BYTES_PER_INT8 = 1  # INT8 size in bytes
 MB_TO_BYTES = 1_000_000  # Decimal megabyte (10^6 bytes), the convention used throughout TinyTorch
 
 # %% [markdown]
-"""
+r"""
 ## 💡 Introduction: Why Quantization Matters
 
 Before we learn quantization, let's profile a model to see how much memory
@@ -261,7 +261,7 @@ Quantization projects continuous high-precision real numbers onto a discrete lat
 
 Affine quantization applies a linear scaling and translation operator that maps an arbitrary real interval $[x_{\min}, x_{\max}]$ onto the signed 8-bit integer coordinate space $[q_{\min}, q_{\max}] = [-128, 127]$:
 
-$$q = \text{clamp}\left( \left\lfloor \frac{x}{s} \right\rceil + z, \, -128, \, 127 \right)$$
+$$q = \text{clamp}\left( \left\lfloor \frac{x}{s} + z \right\rceil, \, -128, \, 127 \right)$$
 
 where:
 - $\lfloor \cdot \rceil$ denotes the round-to-nearest-integer operation.
@@ -480,7 +480,7 @@ def quantize_int8(tensor: Tensor) -> Tuple[Tensor, float, int]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: INT8 Quantization
 
 This test validates our INT8 quantization function works correctly with various data types and edge cases.
@@ -647,7 +647,7 @@ def dequantize_int8(q_tensor: Tensor, scale: float, zero_point: int) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: INT8 Dequantization
 
 This test validates our dequantization function correctly restores FP32 values from INT8.
@@ -708,6 +708,8 @@ $$\hat{W} = (Q_W - z_W) \times s_W, \quad \hat{b} = (Q_b - z_b) \times s_b$$
 The forward pass reconstructs the weights on-the-fly and executes high-precision matrix multiplication:
 
 $$Y = X \hat{W} + \hat{b} = X \left( (Q_W - z_W) s_W \right) + (Q_b - z_b) s_b$$
+
+After calibration, the layer also rounds its input to the INT8 grid, so $X$ in this equation becomes the quantized and restored $\hat{X}$.
 
 ### Activation Calibration Pipeline
 
@@ -925,7 +927,7 @@ class QuantizedLinear:
         - 12 weight codes + 3 bias codes = 15 bytes, + 8 bytes for each of the
           two arrays = 31 bytes, against 60 bytes of FP32.
         - Compression lands near 1.9x, not 4x, because at this size the metadata
-          is a third of the total. That gap closes as the layer grows.
+          is 16 of the 31 bytes, over half. That gap closes as the layer grows.
         """
         ### BEGIN SOLUTION role="core"
         # Original FP32 usage
@@ -956,14 +958,14 @@ class QuantizedLinear:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: QuantizedLinear
 
 This test validates our QuantizedLinear layer works correctly and achieves memory savings.
 
 **What we're testing**: Quantized layer forward pass and compression ratio
 **Why it matters**: This is the core component that replaces Linear layers in models
-**Expected**: Forward pass produces similar output with ~4x compression
+**Expected**: Forward pass produces similar output; compression is about 1.9x on this tiny layer and approaches 4x as layers grow
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-quantized-linear", "locked": true, "points": 5}
@@ -1041,7 +1043,7 @@ if __name__ == "__main__":
     test_unit_quantized_linear()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Collecting Layer Inputs: Calibration Data Flow
 
 ### The Model Quantization Challenge
@@ -1076,11 +1078,11 @@ The composition function `quantize_model()` automates this transformation across
 
 | Model Layer Index | Original FP32 Layer Type | Quantized Model Replacement | Parameter Precision | Memory Compression |
 | :--- | :--- | :--- | :--- | :--- |
-| `layers[0]` | `Linear(784, 128)` | `QuantizedLinear(784, 128)` | INT8 weights + metadata | $\approx 4\times$ reduction |
+| `layers[0]` | `Linear(784, 128)` | `QuantizedLinear(Linear(784, 128))` | INT8 weights + metadata | $\approx 4\times$ reduction |
 | `layers[1]` | `ReLU()` | `ReLU()` (Unchanged) | Stateless (0 params) | Identical (0 B) |
-| `layers[2]` | `Linear(128, 64)` | `QuantizedLinear(128, 64)` | INT8 weights + metadata | $\approx 4\times$ reduction |
+| `layers[2]` | `Linear(128, 64)` | `QuantizedLinear(Linear(128, 64))` | INT8 weights + metadata | $\approx 4\times$ reduction |
 | `layers[3]` | `ReLU()` | `ReLU()` (Unchanged) | Stateless (0 params) | Identical (0 B) |
-| `layers[4]` | `Linear(64, 10)` | `QuantizedLinear(64, 10)` | INT8 weights + metadata | $\approx 4\times$ reduction |
+| `layers[4]` | `Linear(64, 10)` | `QuantizedLinear(Linear(64, 10))` | INT8 weights + metadata | $\approx 4\times$ reduction |
 """
 
 # %% [markdown]
@@ -1145,14 +1147,14 @@ def _collect_layer_inputs(model, layer_index: int, calibration_data: List[Tensor
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Collect Layer Inputs
 
 This test validates that we correctly forward calibration data through preceding layers.
 
 **What we're testing**: Intermediate activation collection for calibration
 **Why it matters**: Accurate calibration requires knowing the true input distribution at each layer
-**Expected**: Correct number of samples with correct shape after forwarding through preceding layers
+**Expected**: The values the target layer would really see, one entry per sample
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-collect-layer-inputs", "locked": true, "points": 0}
@@ -1182,6 +1184,10 @@ def test_unit_collect_layer_inputs():
     assert len(inputs_at_2) == 5
     assert inputs_at_2[0].shape == (1, 8), f"Layer 2 inputs should be (1, 8), got {inputs_at_2[0].shape}"
 
+    for sample, seen in zip(samples, inputs_at_2):
+        expected = np.maximum(sample.data @ layer1.weight.data + layer1.bias.data, 0)
+        assert np.allclose(seen.data, expected, atol=1e-5), "Layer 2 should see the ReLU output of layer 1"
+
     # Verify max_samples limiting
     inputs_limited = _collect_layer_inputs(model, 2, samples, max_samples=2)
     assert len(inputs_limited) == 2, "Should respect max_samples"
@@ -1199,8 +1205,8 @@ This helper wraps an isolated `Linear` layer into a `QuantizedLinear` instance, 
 
 | Component | Unquantized `Linear` Layer | Target `QuantizedLinear` Layer | Memory Footprint Impact |
 | :--- | :--- | :--- | :--- |
-| **Weights ($W$)** | `float32` ($4$ bytes / parameter) | `int8` ($1$ byte / parameter) | $75\%$ reduction ($4\times$ smaller) |
-| **Biases ($b$)** | `float32` ($4$ bytes / parameter) | `int8` ($1$ byte / parameter) | $75\%$ reduction ($4\times$ smaller) |
+| **Weights ($W$)** | `float32` ($4$ bytes / parameter) | `int8` ($1$ byte / parameter, as modeled) | $75\%$ reduction ($4\times$ smaller) |
+| **Biases ($b$)** | `float32` ($4$ bytes / parameter) | `int8` ($1$ byte / parameter, as modeled) | $75\%$ reduction ($4\times$ smaller) |
 | **Quantization Scales** | None | $s_W, s_b \in \mathbb{R}^+$ (`float32`) | $+4$ bytes per quantized array |
 | **Zero Points** | None | $z_W, z_b \in \mathbb{Z}$ (`int32`) | $+4$ bytes per quantized array |
 | **Forward Interface** | `forward(X)` | `forward(X)` (Identical signature) | Drop-in replacement |
@@ -1251,7 +1257,7 @@ def _quantize_single_layer(layer: Linear, calibration_inputs: Optional[List[Tens
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Quantize Single Layer
 
 This test validates that we correctly quantize one Linear layer with optional calibration.
@@ -1372,7 +1378,7 @@ def quantize_model(model, calibration_data: Optional[List[Tensor]] = None) -> No
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Model Quantization
 
 This test validates our model quantization function correctly replaces Linear layers with QuantizedLinear.
@@ -1511,7 +1517,7 @@ def _measure_layer_bytes(layer, is_quantized: bool = False) -> Tuple[int, int]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Measure Layer Bytes
 
 This test validates that we correctly measure bytes for both FP32 and quantized layers.
@@ -1568,7 +1574,7 @@ The aggregation function `analyze_model_sizes` traverses original and quantized 
 | **`original_bytes`** | $\sum_{\ell \in \mathcal{M}_{\text{orig}}} \text{bytes}(\ell)$ | Total memory consumed by FP32 baseline weights |
 | **`quantized_bytes`** | $\sum_{\ell \in \mathcal{M}_{\text{quant}}} \text{bytes}(\ell)$ | Memory consumed by modeled INT8 packed weights + metadata |
 | **`compression_ratio`** | $\text{original\_bytes} / \text{quantized\_bytes}$ | Multiplicative factor of model size reduction ($\approx 3.8\times \text{--} 4.0\times$) |
-| **`memory_saved_mb`** | $(\text{original\_bytes} - \text{quantized\_bytes}) / 10^6$ | Physical memory footprint liberated for KV cache or other models |
+| **`memory_saved_mb`** | $(\text{original\_bytes} - \text{quantized\_bytes}) / 10^6$ | Bytes a packed INT8 deployment would free (this simulator keeps the FP32 layer too) |
 | **`memory_saved_percent`** | $100 \times (\text{original\_bytes} - \text{quantized\_bytes}) / \text{original\_bytes}$ | The same saving as a share of the FP32 baseline |
 """
 
@@ -1637,7 +1643,7 @@ def analyze_model_sizes(original_model, quantized_model) -> Dict[str, float]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Model Size Analysis
 
 This test validates our model size analysis function correctly measures compression.
@@ -1695,7 +1701,7 @@ if __name__ == "__main__":
     test_unit_analyze_model_sizes()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: The Quantizer Class
 
 Now that we've implemented all quantization components, let's create consolidated classes
@@ -1787,10 +1793,10 @@ class Quantizer:
         }
 
 # Note: quantize_int8, dequantize_int8, and quantize_model are defined earlier in this module.
-# The Quantizer class above delegates to those functions, providing an OOP interface for milestones.
+# Quantizer's tensor methods delegate to the first two. Its quantize_model only builds a report.
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Quantization in Production
 
 Now let's measure the real-world impact of quantization through systematic analysis.
@@ -1822,6 +1828,13 @@ def analyze_quantization_memory():
 
 if __name__ == "__main__":
     analyze_quantization_memory()
+
+# %% [markdown]
+r"""
+### Accuracy: Which Layer Suffers Most?
+
+Smaller storage is only useful if the output survives. This cell quantizes one Linear layer at a time in a small MLP and measures how far the final output moves. The network is untrained, so read the result as a method and not as a rule about which layers are sensitive.
+"""
 
 # %%
 def analyze_quantization_accuracy():
@@ -1888,7 +1901,7 @@ Empirical sensitivity profiling reveals that certain network components (e.g., t
 """
 
 # %% [markdown]
-"""
+r"""
 ### Modeling Quantization Savings from a Profiler Baseline
 
 Now let's use the Profiler from Module 14 to measure the FP32 baseline, then model what packed INT8 storage would save. TinyTorch keeps the codes in float32, so the Profiler itself sees no reduction. This demonstrates end-to-end workflow: profile baseline (M14) -> apply quantization (M15) -> model savings (M15).
@@ -1959,7 +1972,7 @@ if __name__ == "__main__":
     explore_quantization_with_profiler()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -2076,6 +2089,20 @@ def test_module():
 
     print("Edge cases handled correctly!")
 
+    # The exported Quantizer reports sizes without changing the model
+    print("🧪 Integration Test: Quantizer report...")
+    report_layer = Linear(8, 4)
+    weights_before = report_layer.weight.data.copy()
+    report = Quantizer.quantize_model(Sequential(report_layer))
+    assert np.array_equal(report_layer.weight.data, weights_before), "Quantizer should not modify the model"
+    # 36 parameters: 144 bytes in FP32; 36 codes + 2 x 8 bytes of metadata packed
+    assert np.isclose(report['compression_ratio'], 144 / 52), f"Expected 144/52, got {report['compression_ratio']}"
+    entry = report['quantized_layers']['param_0']
+    restored = Quantizer.dequantize_tensor(entry['quantized'], entry['scale'], entry['zero_point'])
+    assert np.allclose(restored.data, weights_before, atol=entry['scale']), "Codes should restore the weights to within one step"
+    saved = Quantizer.compare_models(report)['memory_saved_mb']
+    assert np.isclose(saved * 1e6, 144 - 52), "compare_models should report the bytes saved"
+
     print("\n" + "=" * 50)
     print("🎉 ALL TESTS PASSED! Module ready for export.")
     print("Run: tito module complete 15")
@@ -2128,7 +2155,7 @@ In mobile and edge deployment scenarios:
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Quantization Shrinks Models
 
 **What you built:** An INT8 quantization simulator with calibration and packed-storage accounting.
@@ -2178,7 +2205,7 @@ if __name__ == "__main__":
     demo_quantization()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Quantization
 
 You've built an INT8 quantization simulator that measures rounding error and models packed storage savings!

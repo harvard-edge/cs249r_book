@@ -129,7 +129,7 @@ Our Tensor class will support all fundamental operations that neural networks ne
 
 | Category | Operations | Syntax | Return Shape / Behavior |
 | :--- | :--- | :--- | :--- |
-| **Element-wise** | Addition, Subtraction, Multiplication, Division | `a + b`, `a - b`, `a * b`, `a / b` | Broadcasts shapes; preserves rank |
+| **Element-wise** | Addition, Subtraction, Multiplication, Division | `a + b`, `a - b`, `a * b`, `a / b` | Broadcasts shapes; the result takes the larger rank |
 | **Linear Algebra** | Matrix Multiplication, Transpose | `a @ b`, `a.matmul(b)`, `a.transpose()` | Inner dimension contract: $(M, K) \times (K, N) \to (M, N)$ |
 | **Shape & View** | Reshape, View, Slicing, Masked Fill | `a.reshape(...)`, `a.view(...)`, `a[i]`, `a.masked_fill(...)` | Modifies coordinate strides or view geometry |
 | **Reductions** | Sum, Mean, Maximum | `a.sum(axis=...)`, `a.mean(...)`, `a.max(...)` | Collapses specified axis $(N, D) \xrightarrow{\text{axis}=0} (D,)$ |
@@ -1305,12 +1305,12 @@ $$\begin{aligned}
 \text{Transposed Strides } (1, 3): \quad & \text{row step} = 1 \text{ element}, \quad \text{col step} = 3 \text{ elements}
 \end{aligned}$$
 
-The bytes never move; only the coordinate strides do. Walking a row of the transposed view jumps through memory across stride boundaries. Transposes appear in many standard computations.
+In NumPy the bytes never move; only the strides change, so walking a row of the transposed view jumps through memory. TinyTorch then copies that view into a new Tensor, so the result owns its own storage. Transposes appear in many standard computations.
 
 | Mathematical Formulation | Operation | Systems & ML Purpose |
 | :--- | :--- | :--- |
 | **$\mathbf{X}^T \mathbf{X}$** | Gram / Covariance Matrix | Computes inter-feature correlations |
-| **$\mathbf{A}^T \mathbf{b}$** | Least Squares Projection | Projects target vector onto column space of $\mathbf{A}$ |
+| **$\mathbf{A}^T \mathbf{b}$** | Normal-Equation Right-Hand Side | Takes the inner product of the target with each column of $\mathbf{A}$ |
 | **$\mathbf{Q} \mathbf{K}^T$** | Attention Matrix Transpose | Aligns sequence positions for dot-product attention |
 
 ### Performance Implications
@@ -1418,9 +1418,9 @@ class MaskedFill(Function):
 r"""
 ### 🧪 Unit Test: Shape Manipulation
 
-This test validates reshape and transpose operations work correctly with validation and edge cases.
+This test validates that reshape, view, transpose, and slicing work correctly, including the edge cases.
 
-**What we're testing**: Reshape and transpose operations with proper error handling
+**What we're testing**: Reshape, view, transpose, slicing, and masked fill, with proper error handling
 **Why it matters**: Essential for data manipulation and multi-dimensional array processing
 **Expected**: Correct shape changes, proper error handling for invalid operations
 """
@@ -1501,6 +1501,14 @@ def test_unit_shape_manipulation():
     assert np.array_equal(matrix.data, [[1, 2, 3], [4, 5, 6]])
     assert not np.shares_memory(matrix.data, transposed.data), "Transpose owns copied storage"
 
+    # Slicing returns the elements the key names, not the whole tensor.
+    assert np.array_equal(matrix[0].data, [1, 2, 3]), "t[0] should be the first row"
+    assert np.array_equal(matrix[:, 1:].data, [[2, 3], [5, 6]]), "t[:, 1:] should drop the first column"
+    assert matrix[1, 2].data == 6, "t[1, 2] should be a single element"
+
+    # view() is the PyTorch spelling of reshape().
+    assert np.array_equal(tensor.view(3, 2).data, tensor.reshape(3, 2).data), "view should match reshape"
+
     print("✅ Shape manipulation works correctly!")
 
 if __name__ == "__main__":
@@ -1520,7 +1528,7 @@ Reduction operations appear throughout neural networks:
 | :--- | :--- | :--- | :--- |
 | **Column Statistics** | `data.mean(axis=0)` | $(N, D) \to (D,)$ | Batch normalization: feature mean & variance |
 | **Row Aggregation** | `data.mean(axis=1)` | $(N, D) \to (N,)$ | Sample summary: token energy, sample norm |
-| **Spatial Averaging** | `img.mean(axis=(1, 2))` | $(N, H, W) \to (N,)$ | Global average pooling across image channels |
+| **Spatial Averaging** | `img.mean(axis=(1, 2))` | $(N, H, W) \to (N,)$ | Mean brightness of each grayscale image |
 
 ### Understanding Axis Operations
 
@@ -1554,7 +1562,7 @@ $$\begin{aligned}
 | **`.sum(axis=1)`** | $O(N)$ | Horizontal row reduce | 🟡 **Fair**: Requires horizontal SIMD reduction |
 | **`.mean()` / `.max()`** | $O(N)$ | Sequential read | 🟢 **Optimal**: Single streaming pass |
 
-**Why `axis=0` is usually FASTER than `axis=1` (measured ~1.7× speedup on a 4000×4000 array):**
+**Why `axis=0` is usually FASTER than `axis=1` (about 1.7× in one separate run on a 4000×4000 array; your machine will differ):**
 - NumPy reduces over axis 0 by sweeping memory sequentially and accumulating into an output row, which vectorizes cleanly with SIMD instructions.
 - `axis=1` is a horizontal reduction within each row, which requires horizontal SIMD lane shuffling.
 - The intuition that "column access must be strided and slow" applies to element-at-a-time Python loops, not to NumPy's compiled sequential sweep.
@@ -2054,7 +2062,7 @@ Congratulations! You've built the foundational Tensor class that powers all mach
 - All tests pass (validated by `test_module()`)
 
 ### Systems Insights Discovered
-- Memory layout matters, but which direction wins depends on the kernel: NumPy's compiled `axis=0` sweep measured about 1.7x faster than `axis=1`, while the "column access must be strided and slow" intuition applies to element-at-a-time Python loops
+- Memory layout matters, but which direction wins depends on the kernel: NumPy's compiled `axis=0` sweep is usually faster than `axis=1`, while the "column access must be strided and slow" intuition applies to element-at-a-time Python loops
 - Broadcasting efficiency: NumPy handles shape alignment without explicit data copying
 - Matrix multiplication is the computational foundation of linear transformations
 - Shape validation provides clear error messages at minimal performance cost

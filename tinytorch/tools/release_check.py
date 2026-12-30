@@ -756,6 +756,41 @@ def g_exercise_runs():
     return errs
 
 
+@gate("format: every text cell opens with a raw string")
+def g_raw_text_cells():
+    """A text cell opens with r\"\"\" so LaTeX such as \\frac or \\times is never
+    read as a Python escape. 246 cells across 16 modules opened with a plain
+    string before this gate. Added 2026-12-30.
+    """
+    errs = []
+    for _, name, path in module_files():
+        for n, (hdr, body) in enumerate(cells(path.read_text(encoding='utf-8')), 1):
+            if "[markdown]" in hdr and not body.lstrip().startswith('r"""'):
+                errs.append(f'{name}: text cell {n} does not open with r"""')
+    return errs
+
+
+@gate("pedagogy: every code cell has a text cell above it")
+def g_code_has_text():
+    """A student meets an explanation before any code, supplied code included.
+    The final test-and-demo runner is the one exception. Analysis, setup, and
+    helper cells in fifteen modules had none before this gate. Added 2026-12-30.
+    """
+    errs = []
+    for _, name, path in module_files():
+        found = cells(path.read_text(encoding='utf-8'))
+        for n in range(len(found) - 1):
+            (above, _), (hdr, body) = found[n], found[n + 1]
+            if "[markdown]" in hdr or "[markdown]" in above:
+                continue
+            if "    test_module()" in body and "    demo_" in body and "def " not in body:
+                continue
+            first = next((l for l in body.splitlines() if l.startswith(("def ", "class "))),
+                         body.strip().splitlines()[0])
+            errs.append(f"{name}: no text cell above {first[:60]!r}")
+    return errs
+
+
 @gate("tests: every test file imports and collects")
 def g_collect():
     p = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q",

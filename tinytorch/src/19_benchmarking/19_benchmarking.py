@@ -274,10 +274,10 @@ negating measured milliseconds makes the debugging output unreadable.
 |:---|:---|:---|:---|
 | **Mean ($\mu$)** | $\frac{1}{n} \sum X_i$ | Average cost per timed call; it inverts to throughput only at one example per call | Sensitive to tail stalls |
 | **Median ($P_{50}$)** | 50th percentile rank | Typical steady-state latency | Highly robust |
-| **Tail Latency ($P_{95}, P_{99}$)** | 95th / 99th percentile rank | Worst-case SLA compliance bound | Captures OS scheduling spikes |
+| **Tail Latency ($P_{95}, P_{99}$)** | 95th / 99th percentile rank | The latency that 95% or 99% of calls stay under | Captures OS scheduling spikes |
 | **Std Deviation ($s$)** | $\sqrt{\frac{1}{n-1} \sum (X_i - \bar{X})^2}$ | Measurement dispersion | Sensitive to extreme outliers |
 | **Coeff. of Variation (CV)** | $\frac{s}{\bar{X}} \times 100\%$ | Relative measurement noise | Normalized noise index |
-| **$95\%$ Confidence Interval** | $\bar{X} \pm t_{n-1} \cdot \text{SE}$ | True population mean bound | Requisite for statistical claims |
+| **$95\%$ Confidence Interval** | $\bar{X} \pm t_{n-1} \cdot \text{SE}$ | A range from a method that covers the true mean 95% of the time | Requisite for statistical claims |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "benchmark-dataclass", "solution": true}
@@ -915,7 +915,8 @@ def _simulated_accuracy(model: Any, dataset: Any, num_samples: int = 32) -> floa
     1. Derive a seed from the dataset so different datasets give different probes
     2. Draw num_samples probe vectors; the label is 1 when the probe sums positive
     3. Run the model on each probe and predict 1 when its output sums positive
-    4. Return the fraction of agreements; a model we cannot invoke gets 0.5
+    4. Return the fraction of agreements; raise RuntimeError if the model cannot
+       be invoked, because a made-up 0.5 would look like a measurement
 
     Args:
         model: Any object with forward(), predict(), or __call__
@@ -1323,8 +1324,8 @@ Which is "best"? It depends on your constraints:
 
 ### Pareto Frontier Analysis
 
-`generate_report` names the Pareto-optimal models, the ones no other model beats on
-every metric at once. That is a filter rather than a ranking. It narrows the candidate
+`generate_report` names the Pareto-optimal models. A model is left out when some other
+model is at least as good on every metric and better on at least one. That is a filter rather than a ranking. It narrows the candidate
 set without deciding among what survives, and it never collapses the trade-off to a
 single score. Collapsing is a separate, weighted choice, and this module keeps the
 two steps apart so you can see which one is doing the deciding.
@@ -1358,7 +1359,7 @@ class BenchmarkSuite:
     EXAMPLE:
     >>> suite = BenchmarkSuite(models, datasets)
     >>> report = suite.run_full_benchmark()
-    >>> suite.generate_report(report)
+    >>> print(suite.generate_report())  # reads the results the suite just stored
     """
 
     def __init__(self, models: List[Any], datasets: List[Any],
@@ -1828,7 +1829,7 @@ r"""
 ### pareto_frontier: Filtering Out the Dominated Variants
 
 The dominance definition from 📐 is one function. A variant is on the frontier when
-no other variant matches it on every objective and beats it on at least one. Nothing
+no other variant is at least as good on every objective and better on at least one. Nothing
 is weighted, nothing is normalized, and no single winner is produced. The frontier is
 a **set**, and its size is the honest answer to "how many real choices do I have?"
 
@@ -1886,6 +1887,7 @@ def pareto_frontier(points: Dict[str, Tuple[float, ...]],
         raise ValueError(f"Every metric vector must carry {width} objectives")
 
     def dominates(a: Tuple[float, ...], b: Tuple[float, ...]) -> bool:
+        """True when a is at least as good as b everywhere and better somewhere."""
         no_worse = all((x <= y) if low else (x >= y)
                        for x, y, low in zip(a, b, lower_is_better))
         better_somewhere = any((x < y) if low else (x > y)
@@ -2427,7 +2429,7 @@ real ones.
 - Task: MLPerf Tiny uses 12 classes on 49x10 audio features. This module simplifies
   it to binary (keyword present/absent) on the raw waveform; the simplification is ours
 - Quality target (MLPerf Tiny): 90% top-1 accuracy
-- Latency ceiling: <100ms *(TinyTorch classroom threshold, not an MLPerf rule)*
+- Latency ceiling: ≤100ms *(TinyTorch classroom threshold, not an MLPerf rule)*
 
 **Visual Wake Words**: Person detection in images
 - Input: 96×96 RGB images
@@ -2442,13 +2444,13 @@ real ones.
   accuracy ≥ 0.85 so that all four tasks share one scoring path. AUC is
   threshold-free and accuracy is not, so the two are not interchangeable; the
   simplification is ours
-- Latency ceiling: <50ms *(TinyTorch classroom threshold, not an MLPerf rule)*
+- Latency ceiling: ≤50ms *(TinyTorch classroom threshold, not an MLPerf rule)*
 
 **Image Classification**: Tiny image recognition (CIFAR-10)
 - Input: 32×32 RGB images
 - Task: Multi-class classification (10 classes)
 - Quality target (MLPerf Tiny): 85% top-1 accuracy (ResNet-8 on CIFAR-10)
-- Latency ceiling: <150ms *(TinyTorch classroom threshold, not an MLPerf rule)*
+- Latency ceiling: ≤150ms *(TinyTorch classroom threshold, not an MLPerf rule)*
 
 ### Reproducibility Requirements
 
@@ -3010,7 +3012,8 @@ def mlperf_run_standard_benchmark(self, model: Any, benchmark_name: str,
     HINTS:
     - Seed one generator from self.random_seed, and draw every input from it
     - Audio data: rng.standard_normal, Image data: rng.integers(0,256)/255
-    - compliant = accuracy_met AND latency_met
+    - compliant = accuracy_met AND latency_met AND labels is not None
+      (synthetic labels can never earn a pass)
     - Print the statistic you gated on. Printing the mean beside a p90 verdict
       leaves a reader staring at "50.0ms (target: <100ms)" next to FAIL
     """
@@ -3199,7 +3202,7 @@ compliance determination:
 | :--- | :--- | :--- |
 | **Statistical Aggregation**| Count compliant vs non-compliant tasks | Compliance ratio: $\frac{N_{\text{compliant}}}{N_{\text{total}}}$ |
 | **Structured Output** | `_compile_report_data()` | Machine-readable JSON dictionary |
-| **Human-Readable Summary** | `_format_summary_markdown()` | Formatted Markdown scorecard table |
+| **Human-Readable Summary** | `_format_compliance_summary()` | Formatted Markdown scorecard table |
 | **Overall Verdict** | Evaluate unanimous compliance | Status tag: `COMPLIANT` vs `NON-COMPLIANT` |
 
 We will build this in two modular steps: compiling structured report data,
@@ -3922,6 +3925,14 @@ def test_unit_generate_recommendations():
     assert recs['for_memory_constrained']['model'] == 'pruned'
     # Pruned has best accuracy retention (0.98 > 0.95)
     assert recs['for_accuracy_preservation']['model'] == 'pruned'
+    # Balanced: (1.5 + 4.0 + 5*0.98)/3 = 3.47 beats (2.0 + 3.0 + 5*0.95)/3 = 3.25
+    assert recs['for_balanced_deployment']['model'] == 'pruned'
+
+    # A variant slower and larger than the baseline earns neither recommendation
+    worse = _generate_recommendations(
+        {'bloated': {'latency_speedup': 0.8, 'memory_speedup': 0.5, 'accuracy_retention': 1.0}})
+    assert worse['for_latency_critical']['model'] is None
+    assert worse['for_memory_constrained']['model'] is None
 
     print("✅ _generate_recommendations works correctly!")
 
@@ -3941,7 +3952,7 @@ optimization comparison workflow:
 | **1. Full Benchmark** | `BenchmarkSuite.run_full_benchmark()` | Runs latency, accuracy, memory, and energy across all models |
 | **2. Baseline Extraction** | `_collect_base_metrics()` | Isolates baseline vector $\mathbf{v}_{\text{base}} = [\mu_{\text{lat}}, \mu_{\text{acc}}, \mu_{\text{mem}}, \mu_{\text{eng}}]$ |
 | **3. Relative Deltas** | `_calculate_improvements()` | Computes speedup ratios, accuracy changes, and memory reduction factors |
-| **4. Frontier** | `pareto_frontier()` | Drops variants another variant beats on every metric at once |
+| **4. Frontier** | `pareto_frontier()` | Drops variants that another matches or beats on every metric and beats on at least one |
 | **5. Policy Recommendation** | `_generate_recommendations()` | Applies the one stated weighting to pick a balanced variant |
 """
 
@@ -4220,6 +4231,13 @@ def analyze_benchmark_variance():
 
 if __name__ == "__main__":
     analyze_benchmark_variance()
+
+# %% [markdown]
+r"""
+### Optimization Trade-offs: One Table, No Single Winner
+
+The next cell sets several variants beside the baseline on size, speed, and accuracy. Pick your own winner before reading the printed conclusions, and notice which metric you were weighting.
+"""
 
 # %%
 def analyze_optimization_tradeoffs():
@@ -4547,7 +4565,9 @@ If you run 20 trials and get mean latency $\mu = 5.2\text{ ms}$ with sample stan
   value, which is why `t_critical_95()` carries a table rather than a constant.)*
 - **How many more trials would you need to halve the confidence interval width?**
   $$\text{Width} \propto \frac{1}{\sqrt{n}} \implies \frac{\text{Width}_{\text{new}}}{\text{Width}_{\text{old}}} = \frac{1}{2} \implies \sqrt{\frac{n_{\text{new}}}{n_{\text{old}}}} = 2 \implies n_{\text{new}} = 4 \times n_{\text{old}} = 4 \times 20 = \mathbf{80\text{ total trials}}$$
-  *(You would need $80 - 20 = \mathbf{60\text{ additional trials}}$).*
+  *(You would need $80 - 20 = \mathbf{60\text{ additional trials}}$. This is an approximation
+  that holds the critical value fixed. Student's $t$ also shrinks as $n$ grows, so
+  $73$ total trials already suffice if $s$ stays at $0.8$.)*
 
 ---
 
@@ -4605,7 +4625,7 @@ If an edge candidate model achieves 89% accuracy (MLPerf Tiny target: 90%) and a
 latency of 120ms (TinyTorch classroom ceiling: <100ms):
 
 - **Is it compliant?** **No**. This harness gates on a strict conjunction ($\text{Acc} \ge \text{Target} \land p_{90} \le \text{Threshold}$). Both are violated ($89\% < 90\%$ and $120\text{ ms} > 100\text{ ms}$). Note which half of that is a real MLPerf rule. The accuracy target is; the latency ceiling is ours. In official MLPerf Tiny this submission misses the quality target and is simply reported with its latency, whatever that latency is.
-- **Which constraint is more critical for edge deployment?** **Latency**. Latency on edge devices is a hard real-time physical deadline dictated by sensor sampling rates (e.g. 10 fps camera stream requires $< 100\text{ ms}$ processing), UI responsiveness, or watchdog timeouts. Dropping below the latency ceiling causes dropped sensor frames or system lockup, whereas an accuracy delta of $1\%$ is typically tolerable.
+- **Which constraint is more critical for edge deployment?** **Latency**. Latency on edge devices is a hard real-time physical deadline dictated by sensor sampling rates (e.g. 10 fps camera stream requires $< 100\text{ ms}$ processing), UI responsiveness, or watchdog timeouts. Exceeding the latency ceiling causes dropped sensor frames or system lockup, whereas an accuracy delta of $1\%$ is typically tolerable.
 - **How would you prioritize optimization?** **Latency-first**. First compress/accelerate the model to reliably meet the $\le 100\text{ ms}$ deadline with buffer room, then tune hyper-parameters or calibration datasets to recover the remaining accuracy gap.
 
 ---

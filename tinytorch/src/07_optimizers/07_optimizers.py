@@ -165,7 +165,7 @@ $$\begin{aligned}
 \mathbf{v}_t &= \beta_2 \mathbf{v}_{t-1} + (1 - \beta_2) \mathbf{g}_t^2, \quad & \hat{\mathbf{v}}_t &= \frac{\mathbf{v}_t}{1 - \beta_2^t}
 \end{aligned}$$
 
-The parameter update scales coordinates inversely by their empirical standard deviation:
+The parameter update scales coordinates inversely by the root mean square of their recent gradients:
 
 $$\boldsymbol{\theta}_{t+1} = \boldsymbol{\theta}_t - \frac{\alpha}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon} \hat{\mathbf{m}}_t$$
 
@@ -343,7 +343,7 @@ def _extract_gradient(self, param: Tensor) -> np.ndarray:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Gradient Extraction
 
 This test validates that `_extract_gradient` correctly handles both
@@ -388,7 +388,7 @@ if __name__ == "__main__":
     test_unit_extract_gradient()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Base Optimizer
 
 This test validates our base Optimizer class works correctly.
@@ -671,7 +671,7 @@ class SGD(Optimizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SGD Optimizer
 
 This test validates our SGD implementation works correctly.
@@ -927,7 +927,7 @@ def _update_moments(self, i: int, grad_data: np.ndarray) -> tuple:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Moment Updates
 
 This test validates that `_update_moments` correctly computes exponential
@@ -989,7 +989,7 @@ The Adam `step()` pipeline executes a sequence of localized numerical transforma
 
 | Step Phase | Mathematical Operation | Systems Invariant |
 | :--- | :--- | :--- |
-| **1. Extraction** | $\mathbf{g} = \text{unwrap}(\text{param.grad})$ | Obtains contiguous float32 NumPy buffer |
+| **1. Extraction** | $\mathbf{g} = \text{unwrap}(\text{param.grad})$ | Obtains the gradient as a NumPy array |
 | **2. Coupled Decay** | $\mathbf{g} \leftarrow \mathbf{g} + \lambda \boldsymbol{\theta}$ | Coupled $L_2$ penalty added into a fresh array, leaving `param.grad` untouched |
 | **3. Moments** | $(\hat{\mathbf{m}}, \hat{\mathbf{v}}) = \text{EMA}(\mathbf{g})$ | Bias-corrected first and second moment updates |
 | **4. Mutation** | $\boldsymbol{\theta} \leftarrow \boldsymbol{\theta} - \alpha \frac{\hat{\mathbf{m}}}{\sqrt{\hat{\mathbf{v}}} + \epsilon}$ | Elementwise update that rebinds `param.data` to a new array |
@@ -1048,7 +1048,7 @@ def step(self):
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Optimizer
 
 This test validates our Adam implementation works correctly.
@@ -1153,7 +1153,7 @@ Standard Adam implements "coupled" weight decay by adding $\lambda \boldsymbol{\
 
 $$\Delta \boldsymbol{\theta}_t = -\alpha \frac{\hat{\mathbf{m}}_t}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon} \approx -\alpha \frac{\mathbf{g}_t}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon} - \frac{\alpha \lambda}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon} \boldsymbol{\theta}_t$$
 
-Notice the denominator $\sqrt{\hat{\mathbf{v}}_t} + \epsilon$:
+The split on the right is an approximation. It treats the penalty as if it entered only the current step, although both moments also remember earlier ones. It still shows the tendency. Notice the denominator $\sqrt{\hat{\mathbf{v}}_t} + \epsilon$:
 - **Frequent or High-Magnitude Gradients**: $\hat{\mathbf{v}}_t$ is large $\implies$ the effective weight decay $\frac{\alpha \lambda}{\sqrt{\hat{\mathbf{v}}_t}}$ is severely suppressed! Active parameters receive virtually no regularization.
 - **Sparse or Low-Magnitude Gradients**: $\hat{\mathbf{v}}_t$ is small $\implies$ the effective weight decay is amplified! Rare feature parameters are shrunk aggressively toward zero.
 
@@ -1168,7 +1168,7 @@ $$\boldsymbol{\theta}_{t+1} = \underbrace{(1 - \alpha \lambda) \boldsymbol{\thet
 | Property | Coupled Regularization (Adam) | Decoupled Weight Decay (AdamW) |
 | :--- | :--- | :--- |
 | **Gradient Fed to Moments** | $\mathbf{g}_t + \lambda \boldsymbol{\theta}_t$ (contaminated) | $\mathbf{g}_t$ (pure loss gradient) |
-| **Coordinate Decay Rate** | $\frac{\alpha \lambda}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$ (inversely scaled by variance) | $\alpha \lambda$ (constant and uniform across all weights) |
+| **Coordinate Decay Rate** | $\frac{\alpha \lambda}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$ (approximate; shrinks as recent gradients grow) | $\alpha \lambda$ (constant and uniform across all weights) |
 | **Frequent / Active Features** | Under-regularized (large $\hat{v} \implies$ negligible decay) | Consistently regularized |
 | **Sparse / Inactive Features** | Over-regularized (small $\hat{v} \implies$ massive decay) | Consistently regularized |
 | **Hyperparameter Coupling** | Optimal $\lambda$ depends nonlinearly on $\alpha$ | Optimal $\lambda$ is largely decoupled from $\alpha$ |
@@ -1285,7 +1285,7 @@ def _update_moments(self, i: int, grad_data: np.ndarray) -> tuple:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AdamW Moment Updates
 
 This test validates that AdamW's `_update_moments` computes the same EMA
@@ -1331,6 +1331,14 @@ def test_unit_adamw_update_moments():
 
     assert np.allclose(m_adam, m_adamw), "Adam and AdamW moments should be identical"
     assert np.allclose(v_adam, v_adamw), "Adam and AdamW moments should be identical"
+
+    # A second, different gradient shows whether the average remembers the first.
+    second = np.array([0.3, -0.1])
+    m_hat, v_hat = adamw_opt._update_moments(0, second)
+    expected_m = (0.9 * 0.1 * grad + 0.1 * second) / (1 - 0.9 ** 2)
+    expected_v = (0.999 * 0.001 * grad ** 2 + 0.001 * second ** 2) / (1 - 0.999 ** 2)
+    assert np.allclose(m_hat, expected_m), f"Second step: expected m_hat {expected_m}, got {m_hat}"
+    assert np.allclose(v_hat, expected_v), f"Second step: expected v_hat {expected_v}, got {v_hat}"
 
     print("✅ AdamW moment updates work correctly!")
 
@@ -1407,7 +1415,7 @@ def step(self):
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AdamW Optimizer
 
 This test validates our AdamW implementation with decoupled weight decay.
@@ -1489,7 +1497,7 @@ if __name__ == "__main__":
     test_unit_adamw_optimizer()
 
 # %% [markdown]
-"""
+r"""
 ### Checkpointing Adam's Moments
 
 Module 08's Trainer will save optimizer state through three small methods that SGD
@@ -1544,10 +1552,10 @@ for _cls in (Adam, AdamW):
     _cls.set_momentum_state = _adam_set_momentum_state
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Checkpoint State
 
-**What we're testing**: get_momentum_state / set_momentum_state round trip for Adam and AdamW
+**What we're testing**: get_momentum_state / set_momentum_state round trip for Adam and AdamW, and for SGD with momentum
 **Why it matters**: Module 08's Trainer will restore optimizer state from checkpoints
 **Expected**: Restored buffers equal the saved ones
 """
@@ -1569,6 +1577,20 @@ def test_unit_adam_checkpoint_state():
     fresh.set_momentum_state(state)
     assert np.allclose(fresh.m_buffers[0], optimizer.m_buffers[0])
     assert np.allclose(fresh.v_buffers[0], optimizer.v_buffers[0])
+
+    # SGD with momentum: a restored optimizer must take the same next step.
+    grad = rng.standard_normal((3, 2))
+    a, b = Tensor(W.data.copy()), Tensor(W.data.copy())
+    original, resumed = SGD([a], lr=0.1, momentum=0.9), SGD([b], lr=0.1, momentum=0.9)
+    a.grad = grad
+    original.step()
+    b.data = a.data.copy()
+    resumed.set_momentum_state(original.get_momentum_state())
+    a.grad, b.grad = grad, grad
+    original.step()
+    resumed.step()
+    assert np.allclose(a.data, b.data), "Restored momentum should give the same next step"
+
     print("✅ Adam checkpoint state works correctly!")
 
 if __name__ == "__main__":
@@ -1694,6 +1716,13 @@ def analyze_optimizer_memory_usage():
 if __name__ == "__main__":
     analyze_optimizer_memory_usage()
 
+# %% [markdown]
+r"""
+### Convergence: What the Extra Memory Buys
+
+Adam holds twice the state of plain SGD. This cell runs all four optimizers down the ill-conditioned bowl from the Introduction, one steep axis and one gentle one, and reports how far each still has to go. Compare the two axes, not only the loss.
+"""
+
 # %% nbgrader={"grade": false, "grade_id": "optimizer-convergence", "solution": false}
 def analyze_optimizer_convergence_behavior():
     """📊 Analyze convergence behavior of different optimizers."""
@@ -1777,7 +1806,7 @@ if __name__ == "__main__":
     analyze_optimizer_convergence_behavior()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1891,7 +1920,7 @@ def test_module():
     print("Run: tito module complete 07")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of optimizer operations and their systems implications:
@@ -1986,7 +2015,7 @@ Answer these to deepen your understanding of optimizer operations and their syst
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Optimizers Update Weights
 
 **What you built:** Optimization algorithms (SGD, Adam) that update neural network weights.
@@ -2029,7 +2058,7 @@ if __name__ == "__main__":
     demo_optimizers()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Optimizers
 
 Congratulations! You've built sophisticated optimization algorithms that power modern neural network training!

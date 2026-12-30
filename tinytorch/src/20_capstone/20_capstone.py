@@ -83,7 +83,7 @@ save_submission(submission, "my_submission.json")
 - **Learning:** Complete workflow from raw model weights to shareable, reproducible evidence
 - **Production:** Standardized submission protocol in the style of MLPerf
 - **Community:** Objective apples-to-apples performance comparisons across distinct hardware architectures
-- **Reproducibility:** Strict schema validation ensures experimental findings can be replicated and audited
+- **Reproducibility:** A fixed schema records what another person needs to attempt a replication. It cannot prove that the measurement was done correctly
 """
 
 # %% [markdown]
@@ -136,6 +136,13 @@ from tinytorch.core.tensor import Tensor
 from tinytorch.core.layers import Linear
 from tinytorch.core.activations import ReLU
 from tinytorch.perf.benchmarking import precise_timer, BenchmarkResult  # Module 19's timer and statistics
+
+# %% [markdown]
+r"""
+### Setup: A Seeded Generator for the Example Workflows
+
+The two example workflows later in this module draw their data from one seeded generator, so a rerun uses the same data. Each unit test creates its own.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "notebook-rng", "solution": false}
 # One generator for the two example workflows below. It stays OUT of the exported
@@ -344,7 +351,7 @@ Now let's build it!
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building a Simple Benchmark Model
 
 For this capstone, we'll use a simple MLP model. This keeps the focus on the benchmarking workflow rather than model complexity.
@@ -464,7 +471,7 @@ This compact architecture provides a fast benchmark probe, at the cost of being 
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SimpleMLP
 
 This test validates the SimpleMLP model works correctly for benchmarking demonstrations.
@@ -512,7 +519,7 @@ if __name__ == "__main__":
     test_unit_simple_mlp()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Measuring a Model End to End
 
 The BenchmarkReport class encapsulates all benchmark results and provides methods for comprehensive measurement and professional reporting.
@@ -613,12 +620,12 @@ class BenchmarkReport:
         latencies = self.measure_latency(model, X_test, num_runs)
 
         avg_latency = np.mean(latencies)
-        std_latency = np.std(latencies)
         median_latency = np.median(latencies)
         # Tail percentiles come from Module 19's BenchmarkResult, which already holds
         # the sample and its percentile rule. The tail is what an SLA is written
         # against, so a report that stores only a center cannot express one.
         latency_dist = BenchmarkResult('latency_ms', latencies)
+        std_latency = latency_dist.std  # the n-1 sample estimate, 0.0 for a single run
         p95_latency = latency_dist.percentile(95)
         p99_latency = latency_dist.percentile(99)
 
@@ -784,7 +791,7 @@ This design decision ensures generated submissions are universally machine-reada
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BenchmarkReport
 
 This test validates the BenchmarkReport class captures all required metrics.
@@ -828,9 +835,11 @@ def test_unit_benchmark_report():
 
     # Check metric types and ranges
     assert isinstance(metrics['parameter_count'], int), "Parameter count should be int"
-    assert metrics['parameter_count'] > 0, "Should have positive parameter count"
-    assert metrics['model_size_mb'] > 0, "Model size should be positive"
-    assert 0 <= metrics['accuracy'] <= 1, "Accuracy should be in [0, 1]"
+    # 10*20 + 20 weights and biases, then 20*3 + 3, each a 4-byte float
+    assert metrics['parameter_count'] == 283, f"Expected 283 parameters, got {metrics['parameter_count']}"
+    assert np.isclose(metrics['model_size_mb'], 283 * 4 / 1e6), "283 FP32 parameters occupy 1,132 bytes"
+    expected_accuracy = np.mean(np.argmax(model.forward(X_test).data, axis=1) == y_test)
+    assert np.isclose(metrics['accuracy'], expected_accuracy), "Accuracy should be the share of correct predictions"
     assert metrics['latency_ms_mean'] > 0, "Latency should be positive"
     assert metrics['latency_ms_std'] >= 0, "Standard deviation should be non-negative"
     assert metrics['throughput_samples_per_sec'] > 0, "Throughput should be positive"
@@ -841,7 +850,7 @@ if __name__ == "__main__":
     test_unit_benchmark_report()
 
 # %% [markdown]
-"""
+r"""
 ### OlympicEvent: Applying the Capstone's Rules
 
 Module 19 measures models under a shared protocol. This capstone decides whether
@@ -903,7 +912,7 @@ def qualifies_event(metrics: Dict[str, Any], event: OlympicEvent) -> bool:
     return True  # All-around compares the separate metrics, without a floor.
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: qualifies_event
 
 This test validates the event eligibility rules, including the boundaries.
@@ -968,7 +977,7 @@ if __name__ == "__main__":
     test_unit_qualifies_event()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Turning Measurements into a Submission
 
 The core function that generates a standardized JSON submission from benchmark results.
@@ -1157,7 +1166,7 @@ In production ML, schema validation is what makes benchmarks trustworthy and com
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Submission Generation
 
 This test validates the submission generation creates proper JSON structure.
@@ -1209,7 +1218,7 @@ if __name__ == "__main__":
     test_unit_submission_generation()
 
 # %% [markdown]
-"""
+r"""
 ### The Field Contract, in Code
 
 Before a submission is worth comparing against anyone else's, it has to be
@@ -1308,7 +1317,7 @@ def validate_submission_schema(submission: Dict[str, Any]) -> bool:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Schema Validation
 
 This test validates submissions conform to the required schema.
@@ -1353,13 +1362,31 @@ def test_unit_submission_schema():
     assert 'optimized' in submission_with_opt, "Should have optimized section"
     assert 'improvements' in submission_with_opt, "Should have improvements section"
 
+    # Break one thing at a time. A validator that accepts these checks nothing.
+    import copy
+    def drop_baseline(s): del s['baseline']
+    def drop_metric(s): del s['baseline']['metrics']['accuracy']
+    def impossible_accuracy(s): s['baseline']['metrics']['accuracy'] = 1.5
+    def nan_latency(s): s['baseline']['metrics']['latency_ms_mean'] = float('nan')
+    def text_size(s): s['baseline']['metrics']['model_size_mb'] = "small"
+    def inflated_speedup(s): s['improvements']['speedup'] *= 2
+
+    for corrupt in (drop_baseline, drop_metric, impossible_accuracy, nan_latency, text_size, inflated_speedup):
+        broken = copy.deepcopy(submission_with_opt)
+        corrupt(broken)
+        try:
+            validate_submission_schema(broken)
+        except AssertionError:
+            continue
+        raise AssertionError(f"Validator accepted a submission broken by {corrupt.__name__}")
+
     print("✅ Submission schema validation works correctly!")
 
 if __name__ == "__main__":
     test_unit_submission_schema()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Submission with Optimization
 
 This test validates submissions with both baseline and optimized results.
@@ -1423,7 +1450,7 @@ if __name__ == "__main__":
     test_unit_submission_with_optimization()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Improvements Calculation
 
 This test validates the mathematical correctness of improvement metrics.
@@ -1509,7 +1536,7 @@ if __name__ == "__main__":
     test_unit_improvements_calculation()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: JSON Serialization
 
 This test validates save_submission() creates valid, round-trip compatible JSON.
@@ -1572,7 +1599,7 @@ if __name__ == "__main__":
     test_unit_json_serialization()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: From Model to Submission
 
 This section demonstrates the complete workflow from model to submission.
@@ -1672,7 +1699,7 @@ This workflow follows industry best practices for iterative optimization and dep
 """
 
 # %% [markdown]
-"""
+r"""
 ### Advanced Optimization Workflow
 
 This section runs one end-to-end pass with the modules the workflow actually imports:
@@ -1882,7 +1909,7 @@ Two columns, because they answer two different questions. The analytic column as
 | Optimization Pass | Transformation Mechanism | Analytic Storage (packed int8) | Measured Storage (dense FP32) | Measured Latency |
 | :--- | :--- | :--- | :--- | :--- |
 | **0. Baseline** | FP32 arrays, no transformation | $1{,}132\text{ B}$ ($1.0\times$) | $1{,}132\text{ B}$ ($1.0\times$) | $1.0\times$ reference |
-| **1. Magnitude Pruning** | Unstructured, zeroing the smallest half of the weights in place | Would reach $2.0\times$ if the format skipped zeros | $1{,}132\text{ B}$ ($1.0\times$), because a zeroed float still occupies 4 bytes | No change, because the matmul shape is identical |
+| **1. Magnitude Pruning** | Unstructured, zeroing the smallest half of the weights in place | Would reach $2.0\times$ if the format skipped zeros | $1{,}132\text{ B}$ ($1.0\times$), because a zeroed float still occupies 4 bytes | Not measured alone; no change expected, because the matmul shape is identical |
 | **2. Simulated INT8 Quantization** | Round each array to 256 levels, keep the FP32 reference for comparison | $315\text{ B}$ ($3.59\times$, from `QuantizedLinear.memory_usage()`) | $2{,}264\text{ B}$ ($0.50\times$), reference plus rounded arrays, both FP32 | Slower, because `forward` dequantizes before the matmul |
 | **Stacked Result** | Both passes applied, in that order | $\mathbf{3.59\times}$ smaller, *if* you write a packing format | $\mathbf{0.50\times}$, i.e. **twice the baseline** | $\mathbf{< 1.0\times}$, a **regression** |
 
@@ -1904,7 +1931,7 @@ This ensures downstream deployment pipelines know the exact sequence of graph lo
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -2269,7 +2296,7 @@ Congratulations. You went from a two-line `Tensor` wrapper to architecting, opti
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: You Built a Complete ML System
 
 **What you built:** A benchmarking and submission system for your TinyTorch models, and one

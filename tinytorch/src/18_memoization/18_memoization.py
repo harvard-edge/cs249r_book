@@ -158,7 +158,7 @@ def profile_naive_generation():
     step = NaiveAttentionStep()
 
     # Profile at increasing sequence lengths
-    print("🧪 Profiling Transformer Generation (Without Caching):\n")
+    print("📊 Profiling Transformer Generation (Without Caching):\n")
     print("   Seq Len  |  Latency (ms)  |  Growth")
     print("   ---------|----------------|----------")
 
@@ -178,7 +178,8 @@ def profile_naive_generation():
             print(f"   {seq_len:5d}    |  {latency:6.2f}        |  baseline")
 
     print("\n💡 Key Observations:")
-    print("   • Latency grows QUADRATICALLY with sequence length")
+    print("   • Read the growth column: 2× is linear, 4× is quadratic. Short lengths sit")
+    print("     below 4× because fixed Python overhead still dominates")
     print("   • Each new token forces recomputation of ALL previous K,V pairs")
     print("   • Doubling the sequence quadruples the S×S score matrix, which has to be allocated")
     print("     and streamed. Compare that factor of 4 with the growth at the longer lengths")
@@ -191,7 +192,7 @@ def profile_naive_generation():
     print("   CACHE the K,V values! (That's memoization)")
     print("   • First compute: Calculate and store K,V")
     print("   • Later steps: Reuse stored K,V")
-    print("   • Complexity: O(n²) → O(n)")
+    print("   • K,V projections over a whole generation: O(n²) → O(n)")
     print("   • K,V projection ratio: (n+1)/2 for n generated tokens (≈50× at n=100)\n")
 
 if __name__ == "__main__":
@@ -749,11 +750,15 @@ for each new token:
 With Cache (New):
 cache = enable_kv_cache(model)
 with cache.generation():
-    for each prompt or generated token:
-        input_token = [just new token]      # Length always 1
-        logits = model.forward(input_token, start_pos=cache.seq_pos)
+    for each prompt token:                  # Prefill: fill the cache, sample nothing
+        logits = model.forward([token], start_pos=cache.seq_pos)
         cache.advance()                     # All layers have written their K,V
+    repeat max_new_tokens times:
         next_token = sample(logits[-1])
+        append next_token
+        if more tokens are needed:          # The last token is never fed back
+            logits = model.forward([next_token], start_pos=cache.seq_pos)
+            cache.advance()
 ```
 
 **Key Difference**: Input changes from growing sequence to single token, with cache providing history.
@@ -1224,14 +1229,15 @@ def _cached_generate(model: Any, prompt_tokens: List[int], max_new_tokens: int,
 
     APPROACH:
     1. Process prompt tokens one at a time to populate cache (prefill phase)
-    2. Get the last token's logits and sample next token
+    2. Keep the last prompt token's logits; do not sample yet
     3. Loop for max_new_tokens steps:
-       a. Feed ONLY the new token through the model (seq_len=1)
-       b. The CachedAttention stand-ins write each token's K,V into the cache
-       c. Advance cache position after each token
-       d. Sample next token from logits with temperature scaling
-    4. Return list of generated token indices; do not forward the last sampled
-       token because no later prediction needs its logits
+       a. Sample the next token from the latest logits (argmax at temperature 0)
+       b. Append it; stop here on the last step, since no later prediction
+          needs its logits
+       c. Feed ONLY that token through the model (seq_len=1); the
+          CachedAttention stand-ins write its K,V into the cache
+       d. Advance the cache position and keep the new logits
+    4. Return list of generated token indices
 
     EXAMPLE:
     >>> generated = _cached_generate(model, prompt_tokens=[0, 1, 2],
@@ -1459,6 +1465,13 @@ def enable_kv_cache(model: Any) -> KVCache:
     ### END SOLUTION
 
 
+# %% [markdown]
+r"""
+### Turning the Cache Off
+
+`disable_kv_cache` is supplied. It undoes exactly what `enable_kv_cache` did: it puts each block's original attention layer back and removes the cache from the model.
+"""
+
 # %% nbgrader={"grade": false, "grade_id": "kv-disable-cache", "solution": false}
 #| export
 def disable_kv_cache(model: Any) -> None:
@@ -1535,6 +1548,11 @@ def test_unit_noninvasive_integration():
     assert model._cache_enabled == True, "Cache should be enabled"
     assert cache is model._kv_cache, "Returned cache should match model._kv_cache"
 
+    assert all(isinstance(block.attention, CachedAttention) for block in model.blocks), \
+        "Every block's attention should be wrapped"
+    assert all(block.attention.attention is block for block in model.blocks), \
+        "Each wrapper should hold the original layer"
+
     # Test 2: Attention forward still works
     print("   Test 2: Attention forward pass still works")
     test_input = Tensor(rng.standard_normal((1, 10, 128)))
@@ -1547,6 +1565,7 @@ def test_unit_noninvasive_integration():
     disable_kv_cache(model)
     assert model._cache_enabled == False, "Cache should be disabled"
     assert not hasattr(model, '_kv_cache'), "Cache object should be removed"
+    assert all(block.attention is block for block in model.blocks), "Original attention should be restored"
 
     # Test 4: Can re-enable
     print("   Test 4: Re-enable caching")
@@ -1631,6 +1650,13 @@ def analyze_kvcache_memory():
     print("   • GPT-3 (96 layers, 96 heads, head_dim 128, 2048 context): ~19.33 GB per sequence in FP32")
     print("   • Trade-off: memory per cached token buys away the O(n²) attention recomputation")
     print("   • Worth it for inference-heavy workloads!")
+
+# %% [markdown]
+r"""
+### Speedup: Counted Work against the Clock
+
+Counting projections predicts a speedup that grows with the length of the output. This cell measures the real one. Expect a smaller number, because every step still pays for Python overhead and the rest of the model.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "analyze-speedup", "solution": false}
 def analyze_kvcache_speedup():
@@ -1784,7 +1810,9 @@ def test_module():
     # Integration Test: Memory Tracking
     print("🧪 Integration Test: Memory Tracking...")
     mem_info = cache.get_memory_usage()
-    assert mem_info['total_mb'] > 0
+    expected_bytes = 2 * num_layers * batch_size * num_heads * cache.max_seq_len * head_dim * 4
+    assert np.isclose(mem_info['total_mb'], expected_bytes / 1e6), \
+        f"Expected {expected_bytes / 1e6} MB (2·L·B·H·S·d·4 bytes), got {mem_info['total_mb']}"
     assert mem_info['cache_tensors'] == num_layers * 2
     print(f"✅ Memory tracking: {mem_info['total_mb']:.2f} MB for {mem_info['cache_tensors']} tensors")
     print()
@@ -1859,13 +1887,13 @@ Your `KVCache` eliminates the $\mathcal{O}(S^2)$ projection recomputation but re
 
 | Metric | Without Cache (Stateless Forward) | With Cache (`KVCache`) |
 |:---|:---|:---|
-| **Inter-Token Latency (ITL)** | Degrades linearly $\mathcal{O}(t)$; requests timeout | Constant $\mathcal{O}(1)$ projection time per token |
+| **Inter-Token Latency (ITL)** | Degrades linearly $\mathcal{O}(t)$; requests timeout | Constant $\mathcal{O}(1)$ projection work per token; the read over cached keys still grows as $\mathcal{O}(t)$, with a small constant |
 | **FLOP Waste Rate** | $1 - \frac{2}{t+1} \to 99.8\%$ wasted recomputation at $t = 1{,}024$ | **0%** redundant projection FLOPs |
 | **Memory Footprint (1000 users)** | Minimal ($\approx 0 \text{ MB}$ persistent KV memory) | $1{,}000 \times 75.5 \text{ MB} = \mathbf{75.5 \text{ GB DRAM}}$ |
 | **Server Fate (64 GB host)** | High CPU utilization, low memory pressure | Over budget by 11.5 GB: **Out of Memory** |
 
 **Worked Systems Analysis**:
-1. **Chatbot Feasibility**: The trade-off is mandatory. Human users perceive delays above $100 \text{ ms}$ as sluggish, and without caching the per-token cost grows with the conversation, so token 1,000 costs roughly $1{,}000\times$ what token 1 cost. Interactivity fails not because the total FLOPs are large but because the *last* token is the slowest.
+1. **Chatbot Feasibility**: The trade-off is mandatory. Human users perceive delays above $100 \text{ ms}$ as sluggish, and without caching the per-token cost grows with the conversation, so producing token 1,000 pushes $1{,}000\times$ as many positions through the model as token 1 did. Interactivity fails not because the total FLOPs are large but because the *last* token is the slowest.
 2. **64 GB Host Failure**: Asking for 75.5 GB on a 64 GB host first drives the OS into swapping, which costs orders of magnitude in latency because a page fault services from disk instead of DRAM, and then invokes the OOM killer on the serving daemon. A capacity overrun of 18% does not degrade gracefully; it takes the service down.
 3. **High-Concurrency Architecture**:
    - **PagedAttention (vLLM)**: Hold the cache in fixed-size blocks (16 tokens per block) addressed through a block table, the same indirection an operating system page table provides. This eliminates external fragmentation outright and bounds internal fragmentation to at most one partially filled block per sequence. The vLLM paper measures prior systems wasting 60% to 80% of KV memory on over-reservation and fragmentation, and reports waste under 4% with paging, so what is recovered is wasted *capacity*, not compute.
@@ -2009,7 +2037,7 @@ Congratulations! You have completed the primary inference optimization that make
 
 | Architectural Capability | Concrete Implementation | Verification Standard | Systems Impact |
 |:---|:---|:---|:---|
-| **Static Buffer Allocation** | `KVCache.__init__` | Contiguous float32 DRAM allocation | Zero dynamic memory allocation per token |
+| **Static Buffer Allocation** | `KVCache.__init__` | Contiguous float32 DRAM allocation | The cache buffer never grows during generation; reads still copy the prefix |
 | **$\mathcal{O}(1)$ State Update** | `KVCache.update` | Direct slice assignment into DRAM | Eliminates array re-creation overhead |
 | **Prefix Retrieval** | `KVCache.get` | Slices prefix up to write cursor | Enables single-query vector-matrix attention, at an $\mathcal{O}(t)$ copy per call |
 | **Non-Invasive Stand-In** | `CachedAttention` | Wraps block attention transparently | Original layer restored intact by `disable_kv_cache` |
@@ -2019,7 +2047,7 @@ Congratulations! You have completed the primary inference optimization that make
 - **Recomputation Elimination**: Caching $\mathbf{K}$ and $\mathbf{V}$ converts quadratic key/value projections from $\frac{S(S+1)}{2} \in \mathcal{O}(S^2)$ to $S \in \mathcal{O}(S)$, removing $4{,}950$ of $5{,}050$ projections at $S = 100$, which is $98\%$ of projection FLOPs.
 - **Memory Capacity Trade-off**: Cache memory scales as $\mathcal{M} = 2 \cdot L \cdot B \cdot H \cdot S_{\max} \cdot d_k \cdot 4 \text{ bytes}$ in float32. At high batch sizes or long contexts the cache dwarfs the weights: a 12-layer model with a 125M-parameter weight set carries a 1.208 GB cache at $B = 8$, $S_{\max} = 2{,}048$, which is $241.6\%$ of its 500 MB of weights.
 - **FLOP Counts Are Not Wall-Clock**: The module's own measurement separates the two. The attention score-pair ratio climbs from $8.8\times$ to about $69\times$ across generation lengths 10 to 100, while the measured speedup only moves from $1.2\times$ to a little over $2\times$, because every step, cached or not, still reads all the weights and pays Python's per-call overhead.
-- **Batching Amortization**: Because single-sequence decoding is memory-bandwidth bound, batching reuses each loaded weight matrix across several concurrent token vectors. At the running model's measured rates (500 tok/s at $B = 1$, 420 tok/s per sequence at $B = 8$) aggregate throughput rises $6.72\times$ for an $8\times$ linear rise in cache memory.
+- **Batching Amortization**: Because single-sequence decoding is memory-bandwidth bound, batching reuses each loaded weight matrix across several concurrent token vectors. At the rates assumed in the reflection question (500 tok/s at $B = 1$, 420 tok/s per sequence at $B = 8$) aggregate throughput rises $6.72\times$ for an $8\times$ linear rise in cache memory.
 
 ### Ready for Next Steps
 You now own a working cache, and it is worth being precise about what it does not yet do, because Milestone 06 runs exactly this code:

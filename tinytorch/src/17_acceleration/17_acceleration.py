@@ -144,9 +144,9 @@ $$P_{\text{attainable}} = \min\left( P_{\text{peak}}, \; \beta \times \mathcal{I
 where:
 - $P_{\text{peak}}$ is the processor's theoretical peak floating-point throughput ($\text{GFLOP/s}$ or $\text{TFLOP/s}$).
 - $\beta$ is the processor's sustainable peak memory bandwidth ($\text{GB/s}$).
-- The **Ridge Point** $\mathcal{I}^* = \frac{P_{\text{peak}}}{\beta}$ represents the exact arithmetic intensity needed to saturate compute:
+- The **Ridge Point** $\mathcal{I}^* = \frac{P_{\text{peak}}}{\beta}$ is the lowest arithmetic intensity at which bandwidth no longer caps throughput:
   - If $\mathcal{I} < \mathcal{I}^*$: The kernel is **memory-bound**; adding faster ALUs yields zero speedup.
-  - If $\mathcal{I} \ge \mathcal{I}^*$: The kernel is **compute-bound**; execution hits the theoretical compute ceiling.
+  - If $\mathcal{I} \ge \mathcal{I}^*$: The kernel is **compute-bound**; peak arithmetic throughput is the ceiling. Real kernels still land below it.
 
 ### Arithmetic Intensity Across Core Deep Learning Primitives
 
@@ -155,8 +155,8 @@ where:
 | **Vector Add** | $z = x + y$ ($N$ elements) | $N$ | $3 \times 4N = 12N$ | $\frac{1}{12} \approx 0.083\text{ FLOP/B}$ | Severely Memory-Bound |
 | **GELU Activation** | $y = \text{GELU}(x)$ | $\sim 8N$ | $2 \times 4N = 8N$ | $\sim 1.0\text{ FLOP/B}$ | Memory-Bound |
 | **LayerNorm** | $\hat{x} = \frac{x - \mu}{\sigma} \gamma + \beta$ | $\sim 7N$ | $2 \times 4N = 8N$ | $\sim 0.88\text{ FLOP/B}$ | Memory-Bound |
-| **Matrix Multiply (GEMM)** | $C = A B$ ($N \times N$) | $2 N^3$ | $3 \times 4N^2 = 12 N^2$ | $\frac{N}{6}\text{ FLOP/B}$ | Compute-Bound ($N \ge 512$) |
-| **2D Convolution** | $N \times C_{\text{out}} \times H \times W$ | $2 N C_{\text{out}} H W C_{\text{in}} K^2$ | Input bytes only, $4 N C_{\text{in}} H W$ (an upper bound on $\mathcal{I}$) | $\frac{C_{\text{out}} K^2}{2}\text{ FLOP/B}$ | Compute-Bound ($K \ge 3$) |
+| **Matrix Multiply (GEMM)** | $C = A B$ ($N \times N$) | $2 N^3$ | $3 \times 4N^2 = 12 N^2$ | $\frac{N}{6}\text{ FLOP/B}$ | Compute-bound once $\frac{N}{6} \ge \mathcal{I}^*$ |
+| **2D Convolution** | $N \times C_{\text{out}} \times H \times W$ | $2 N C_{\text{out}} H W C_{\text{in}} K^2$ | Input bytes only, $4 N C_{\text{in}} H W$ (an upper bound on $\mathcal{I}$) | $\frac{C_{\text{out}} K^2}{2}\text{ FLOP/B}$ | Usually compute-bound |
 
 The convolution row counts only the input read, which is why its intensity is a clean $C_{\text{out}} K^2 / 2$. Counting the output and kernel bytes as well lowers it: for $N = 4$, $C_{\text{in}} = 32$, $C_{\text{out}} = 64$, $32 \times 32$, $K = 3$, the input-only figure is $288\text{ FLOP/B}$ while input $+$ kernel $+$ output gives $91.7\text{ FLOP/B}$. Both are far above any ridge point worth worrying about, so the conclusion survives, but they are not the same number and a byte model has to say which bytes it counts.
 
@@ -290,7 +290,7 @@ def vectorized_matmul(a: Tensor, b: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Vectorized Matrix Multiplication
 
 This test validates that replacing explicit loops with a single vectorized call
@@ -322,6 +322,9 @@ def test_unit_vectorized_matmul():
     result_batch = vectorized_matmul(a_batch, b_batch)
 
     assert result_batch.shape == (batch_size, m, n), f"Wrong batch shape: {result_batch.shape}"
+    for i in range(batch_size):  # each batch element is its own 2D product
+        assert np.allclose(result_batch.data[i], a_batch.data[i] @ b_batch.data[i], atol=1e-5), \
+            f"Wrong values in batch element {i}"
 
     # Test broadcasting (different batch dimensions)
     a_single = Tensor(rng.standard_normal((m, k)))
@@ -329,6 +332,9 @@ def test_unit_vectorized_matmul():
     result_broadcast = vectorized_matmul(a_single, b_batch)
 
     assert result_broadcast.shape == (batch_size, m, n), f"Broadcasting failed: {result_broadcast.shape}"
+    for i in range(batch_size):  # the single matrix is reused for every element
+        assert np.allclose(result_broadcast.data[i], a_single.data @ b_batch.data[i], atol=1e-5), \
+            f"Wrong broadcast values in batch element {i}"
 
     # Test error cases
     try:
@@ -457,7 +463,7 @@ def fused_gelu(x: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Fused GELU
 
 This test validates the fused GELU activation against the mathematical
@@ -517,7 +523,7 @@ if __name__ == "__main__":
     test_unit_fused_gelu()
 
 # %% [markdown]
-"""
+r"""
 ### Unfused GELU: One Tensor per Step
 
 The next function is the deliberately unfused counterpart. It writes the same GELU as eight
@@ -588,7 +594,7 @@ def unfused_gelu(x: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Kernel Fusion Performance Impact
 
 This test compares the compact NumPy expression with retained Tensor intermediates.
@@ -830,7 +836,7 @@ def tiled_matmul(a: Tensor, b: Tensor, tile_size: int = 64) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tiled Matrix Multiplication
 
 This test validates that blocking the loops preserves the result.
@@ -861,6 +867,7 @@ def test_unit_tiled_matmul():
     for tile_size in [16, 32, 64]:
         result = tiled_matmul(a, b, tile_size=tile_size)
         assert result.shape == (128, 128), f"Wrong shape for tile_size={tile_size}"
+        assert np.allclose(result.data, result_reference.data, atol=1e-5), f"Wrong values for tile_size={tile_size}"
 
     # Three different sizes, none a multiple of the tile: M=5, K=7, N=3
     a_odd = Tensor(np.arange(35, dtype=np.float32).reshape(5, 7))
@@ -920,7 +927,7 @@ $$W_{\text{matrix}} \in \mathbb{R}^{(C_{\text{in}} \cdot K_h \cdot K_w) \times C
 
 $$Y_{\text{col}} = X_{\text{col}} @ W_{\text{matrix}} \in \mathbb{R}^{(N \cdot H_{\text{out}} \cdot W_{\text{out}}) \times C_{\text{out}}}$$
 
-Reshaping $Y_{\text{col}}$ from $(N \cdot H_{\text{out}} \cdot W_{\text{out}}, C_{\text{out}})$ back to $(N, C_{\text{out}}, H_{\text{out}}, W_{\text{out}})$ yields the exact convolution output.
+Reshaping $Y_{\text{col}}$ from $(N \cdot H_{\text{out}} \cdot W_{\text{out}}, C_{\text{out}})$ to $(N, H_{\text{out}}, W_{\text{out}}, C_{\text{out}})$, and then moving the channel axis forward with `transpose(0, 3, 1, 2)`, yields the convolution output in $(N, C_{\text{out}}, H_{\text{out}}, W_{\text{out}})$ order. Reshaping straight to that final shape would scramble the channels.
 
 ### Concrete Patch Unrolling (1 Channel, $3 \times 3$ Input, $2 \times 2$ Kernel, Stride 1)
 
@@ -1055,7 +1062,7 @@ def im2col(x: Tensor, kernel_size: int, stride: int = 1, padding: int = 0) -> Te
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col
 
 This test validates the patch matrix against patches written out by hand.
@@ -1221,7 +1228,7 @@ def im2col_conv2d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None,
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col Convolution
 
 This test validates the matrix-multiply convolution against Module 09's loops.
@@ -1408,7 +1415,7 @@ def col2im(cols: Tensor, x_shape: Tuple[int, int, int, int], kernel_size: int,
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: col2im
 
 This test validates col2im as the exact reverse of im2col.
@@ -1508,6 +1515,7 @@ class Im2colConv2dFunction(Function):
 
         EXAMPLE:
         >>> conv = Conv2d(3, 8, kernel_size=3, padding=1)
+        >>> x = Tensor(rng.standard_normal((2, 3, 16, 16)))
         >>> out = Im2colConv2dFunction.apply(x, conv.weight, conv.bias, stride=1, padding=1)
         >>> out.shape
         (2, 8, 16, 16)
@@ -1571,7 +1579,7 @@ class Im2colConv2dFunction(Function):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col Convolution Gradients
 
 This test validates the im2col backward pass against Module 09's loops.
@@ -1636,7 +1644,7 @@ if __name__ == "__main__":
     test_unit_im2col_conv2d_function()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Measuring Acceleration Gains with Profiler
 
 Now let's use the **Profiler** tool you built in Module 14 to measure the actual performance improvements from vectorization. This demonstrates the full workflow: build profiling tools (M14), apply optimizations (M15-M17), measure gains.
@@ -1783,7 +1791,7 @@ if __name__ == "__main__":
     explore_acceleration_with_profiler()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Performance Scaling Patterns
 
 Let's analyze how our acceleration techniques perform across different scenarios and understand their scaling characteristics.
@@ -1846,7 +1854,7 @@ if __name__ == "__main__":
     analyze_vectorization_scaling()
 
 # %% [markdown]
-"""
+r"""
 ### Does Our Tiling Actually Help?
 
 The L1 residency derivation earlier in this module said three `t × t` float32
@@ -1910,6 +1918,13 @@ def analyze_tiling_effectiveness():
 
 if __name__ == "__main__":
     analyze_tiling_effectiveness()
+
+# %% [markdown]
+r"""
+### Arithmetic Intensity: Placing Three Operations on the Roofline
+
+The roofline model predicts that operations doing more arithmetic per byte reach higher throughput. The next cell times three operations from low to high intensity. The byte counts are idealized, so compare the order and the trend, not the exact position.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "analyze-arithmetic-intensity", "solution": false}
 def analyze_arithmetic_intensity():
@@ -2007,7 +2022,7 @@ if __name__ == "__main__":
     analyze_arithmetic_intensity()
 
 # %% [markdown]
-"""
+r"""
 ### Memory Efficiency Analysis
 
 Understanding memory allocation patterns is crucial for performance.
@@ -2066,7 +2081,7 @@ if __name__ == "__main__":
     analyze_memory_efficiency()
 
 # %% [markdown]
-"""
+r"""
 ### Convolution Lowering Analysis
 
 im2col makes two claims: the matrix multiply is much faster than Module 09's
@@ -2173,7 +2188,7 @@ if __name__ == "__main__":
     analyze_im2col_tradeoff()
 
 # %% [markdown]
-"""
+r"""
 ### Optimization Insights: Production Acceleration Strategy
 
 The measurements above cover what this module built. Choosing between techniques
@@ -2212,7 +2227,7 @@ says the simple thing has run out, and profile before and after every step.
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that all acceleration components work together correctly.
@@ -2458,7 +2473,7 @@ Your `Im2colConv2dFunction` saves the unrolled patch matrix in forward and consu
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Leaving the Interpreter Is the Whole Speedup
 
 **What you built:** Vectorized operations, blocked matrix multiplication, a
@@ -2517,7 +2532,7 @@ if __name__ == "__main__":
     demo_acceleration()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Acceleration
 
 Congratulations! You've mastered the fundamental techniques for accelerating neural networks!

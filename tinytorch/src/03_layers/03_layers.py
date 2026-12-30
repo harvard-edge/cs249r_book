@@ -151,7 +151,7 @@ If every weight started equal, all the hidden units in a layer would compute the
 |:---|:---|:---|
 | **LeCun (used here)** | $\sigma = \sqrt{\frac{1}{D_{\text{in}}}}$ | Linear / Sigmoid inputs; maintains unit output variance for linear maps |
 | **Xavier / Glorot** | $\sigma = \sqrt{\frac{2}{D_{\text{in}} + D_{\text{out}}}}$ | Tanh / symmetric activations; harmonizes forward & backward pass signal variance |
-| **He / Kaiming** | $\sigma = \sqrt{\frac{2}{D_{\text{in}}}}$ | ReLU activations; compensates for the $50\%$ variance loss from negative clamping |
+| **He / Kaiming** | $\sigma = \sqrt{\frac{2}{D_{\text{in}}}}$ | ReLU activations; compensates for ReLU halving the mean squared activation |
 
 <div align="center">
   <img src="kaiming_scaling.svg" alt="Kaiming Scale Scaling Factor" width="280px">
@@ -175,7 +175,7 @@ In a 2-layer classifier with ReLU:
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Layer Foundation
 
 Let's build our layer system step by step. We'll implement two essential layer types on top of a shared base class, then add a container that chains them:
@@ -191,7 +191,7 @@ Let's build our layer system step by step. We'll implement two essential layer t
 """
 
 # %% [markdown]
-"""
+r"""
 ### Layer Base Class: Foundation for All Layers
 
 All neural network layers share common functionality: forward pass, parameter management, and callable interface. The base Layer class provides this consistent interface.
@@ -460,7 +460,7 @@ class Linear(Layer):
         return f"Linear(in_features={self.in_features}, out_features={self.out_features}{bias_str})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Layer
 
 This test validates our Linear layer implementation works correctly.
@@ -525,7 +525,7 @@ if __name__ == "__main__":
     test_unit_linear_layer()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Edge Cases
 
 Additional tests for edge cases and error handling.
@@ -582,7 +582,7 @@ if __name__ == "__main__":
     test_unit_edge_cases_linear()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Parameter Collection
 
 Tests to ensure Linear layer parameters can be collected for optimization.
@@ -831,7 +831,7 @@ class Dropout(Layer):
         return f"Dropout(p={self.p})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Dropout Decision Logic
 
 Before testing the full dropout forward pass, we verify the decision logic in
@@ -947,7 +947,7 @@ if __name__ == "__main__":
     test_unit_generate_dropout_mask()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Dropout Layer
 
 This test validates our Dropout layer implementation works correctly.
@@ -1038,7 +1038,7 @@ if __name__ == "__main__":
     test_unit_dropout_layer()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Sequential: Layer Container for Composition
 
 `Sequential` chains layers together, calling forward() on each in order.
@@ -1224,6 +1224,13 @@ def analyze_layer_memory():
 if __name__ == "__main__":
     analyze_layer_memory()
 
+# %% [markdown]
+r"""
+### Compute Cost: How Work Grows with Batch Size
+
+Memory is only half the bill. The next cell counts the multiply-accumulates in one Linear layer and then times it, so you can compare the arithmetic with what the clock says. Before you run it, predict whether throughput in samples per second will rise with batch size.
+"""
+
 # %% nbgrader={"grade": false, "grade_id": "analyze-layer-performance", "solution": false}
 def analyze_layer_performance():
     """📊 Analyze computational complexity of layer operations."""
@@ -1291,7 +1298,7 @@ if __name__ == "__main__":
     analyze_layer_performance()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1368,6 +1375,19 @@ def test_module():
     shared_model = Sequential(shared, ReLU(), Sequential(shared))
     assert shared_model.parameters() == [shared.weight, shared.bias]
 
+    # A Sequential must run the same layers in the same order as the chain by hand.
+    chain = [layer1, activation1, dropout1, layer2, activation2, dropout2, layer3]
+    model = Sequential(*chain[:3], Sequential(*chain[3:]))
+    model.eval()
+    assert not dropout1.training and not dropout2.training, "eval() should reach nested layers"
+    by_hand = test_x
+    for layer in chain:
+        by_hand = layer.forward(by_hand)
+    assert np.array_equal(model(test_x).data, by_hand.data), "Sequential should match the chain by hand"
+    model.train()
+    assert dropout1.training and dropout2.training, "train() should reach nested layers"
+    assert not np.array_equal(model(test_x).data, by_hand.data), "Dropout should be active in training mode"
+
     print("✅ Multi-layer network integration works!")
 
     print("\n" + "=" * 50)
@@ -1375,7 +1395,7 @@ def test_module():
     print("Run: tito module complete 03")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of layer operations and their systems implications:
@@ -1467,7 +1487,7 @@ Answer these to deepen your understanding of layer operations and their systems 
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Layers Transform Shapes
 
 **What you built:** Linear layers that transform data from one dimension to another.
@@ -1508,7 +1528,7 @@ if __name__ == "__main__":
     demo_layers()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Layers
 
 Congratulations! You've built the fundamental building blocks that make neural networks possible!

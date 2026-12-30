@@ -4,7 +4,7 @@ This directory contains tools for TinyTorch maintainers and contributors.
 
 ## Structure
 
-- **`release_check.py`** - The pre-release gate suite. `--fast` runs the 34 quick
+- **`release_check.py`** - The pre-release gate suite. `--fast` runs the 36 quick
   gates; the full run adds the top-to-bottom notebook journey and the pytest
   suite. `--list` prints every gate. See `RELEASE_TESTING.md`.
 - **`check_reference.py`** - Builds the instructor solutions into a temporary

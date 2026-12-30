@@ -118,7 +118,7 @@ DEFAULT_MIN_LR = 0.01  # Default minimum learning rate for cosine schedule
 DEFAULT_TOTAL_EPOCHS = 100  # Default total epochs for learning rate schedule
 
 # %% [markdown]
-"""
+r"""
 ## 💡 Introduction: What is Training?
 
 Training is the loop that turns a randomly initialized neural network into one that solves the problem. Nothing mysterious happens inside it. You show the model examples, it predicts, you measure how wrong it was, and you adjust its parameters so the next prediction lands closer. Every framework's training code is that sequence plus bookkeeping, and this module builds the bookkeeping.
@@ -179,7 +179,7 @@ The `Trainer` orchestrates the mathematical lifecycle of neural network learning
    A batch may be too large to fit in memory at once, because every activation is kept until the backward pass. Splitting it into smaller **microbatches**, running each forward and backward in turn, and adding up the gradients, weighted by microbatch size, gives the same update while holding only one microbatch's activations at a time. This assumes that splitting the batch leaves each sample's forward pass unchanged, including any random masks. Batch normalization can break that assumption during training, because it computes statistics across samples.
    For $K$ microbatches with batch sizes $n_1, \dots, n_K$ summing to effective batch size $B_{\text{eff}} = \sum_{i=1}^K n_i$:
    $$\nabla_{\boldsymbol{\theta}} \mathcal{L}_{\text{accum}} = \frac{1}{B_{\text{eff}}} \sum_{i=1}^K n_i \nabla_{\boldsymbol{\theta}} \mathcal{L}_{\text{batch}, i}$$
-   Because loss functions return sample-averaged means, weighting each microbatch backward seed by $n_i$ preserves exact numerical equivalence to full-batch optimization regardless of batch sizing.
+   Because loss functions return sample-averaged means, weighting each microbatch backward seed by $n_i$ gives the same gradient as the full batch, up to floating-point rounding, however the batch is split.
 
 ### Train vs Evaluation Mode Semantics
 
@@ -271,7 +271,7 @@ class CosineSchedule:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: CosineSchedule
 
 This test validates our learning rate scheduling implementation.
@@ -307,6 +307,10 @@ def test_unit_cosine_schedule():
     lr_quarter = schedule.get_lr(25)
     assert lr_quarter > lr_middle, "LR should decrease monotonically in first half"
 
+    # A straight line shares the endpoints and the middle. The quarter point tells
+    # them apart: the cosine is still near the top while the line has dropped to 0.0775.
+    assert abs(lr_quarter - 0.0868198) < 1e-6, f"Expected 0.0868 at epoch 25, got {lr_quarter}"
+
     print("✅ CosineSchedule works correctly!")
 
 if __name__ == "__main__":
@@ -332,8 +336,8 @@ If $\|\mathbf{g}\|_2 \le \text{max-norm}$, the scale factor evaluates to $1.0$ a
 
 | Parameter Buffer | Raw Gradient Vector | Local Norm | Clipped Vector | Preserved Ratio |
 | :--- | :--- | :--- | :--- | :--- |
-| **Weight Buffer $W_1$** | $[100.0, 200.0]$ | $\sqrt{100^2 + 200^2} \approx 223.61$ | $[0.436, 0.873]$ | $\frac{0.873}{0.436} = 2.00$ (exact) |
-| **Bias Buffer $b_1$** | $[50.0]$ | $50.00$ | $[0.218]$ | $\frac{0.218}{0.436} = 0.50$ (exact) |
+| **Weight Buffer $W_1$** | $[100.0, 200.0]$ | $\sqrt{100^2 + 200^2} \approx 223.61$ | $[0.436, 0.873]$ | $\frac{0.873}{0.436} = 2.00$ (unchanged) |
+| **Bias Buffer $b_1$** | $[50.0]$ | $50.00$ | $[0.218]$ | $\frac{0.218}{0.436} = 0.50$ (unchanged) |
 | **Global Ensemble** | — | **$\|\mathbf{g}\|_2 \approx 229.13$** | — | **$\|\mathbf{g}_{\text{clipped}}\|_2 = 1.000$** |
 """
 
@@ -353,7 +357,7 @@ def clip_grad_norm(parameters: List, max_norm: float = 1.0) -> float:
     APPROACH:
     1. Compute total norm: sqrt(sum of squared gradients across all parameters)
     2. If total_norm > max_norm, compute clip_coef = max_norm / total_norm
-    3. Scale all gradients by clip_coef: grad *= clip_coef
+    3. Scale every gradient by clip_coef: param.grad = param.grad * clip_coef
     4. Return the original norm for monitoring
 
     EXAMPLE:
@@ -365,7 +369,7 @@ def clip_grad_norm(parameters: List, max_norm: float = 1.0) -> float:
     HINTS:
     - Use np.linalg.norm() to compute norms
     - Only clip if total_norm > max_norm
-    - Modify gradients in-place for efficiency
+    - Assign the scaled array back to param.grad (not to param itself)
     - Make clip_coef a Python float so float32 gradients stay float32
     """
     ### BEGIN SOLUTION role="scaffold"
@@ -408,7 +412,7 @@ def clip_grad_norm(parameters: List, max_norm: float = 1.0) -> float:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Gradient Clipping
 
 This test validates our gradient clipping implementation.
@@ -438,6 +442,9 @@ def test_unit_clip_grad_norm():
     # Check original norm was large
     assert original_norm > 1.0, f"Original norm should be > 1.0, got {original_norm}"
 
+    # Clipping shortens the gradient without turning it
+    assert np.allclose(param2.grad, 2 * param1.grad), "All gradients should shrink by the same factor"
+
     # Check gradients were clipped
     new_norm = 0.0
     for param in params:
@@ -460,7 +467,8 @@ def test_unit_clip_grad_norm():
     small_params = [small_param]
     original_small = clip_grad_norm(small_params, max_norm=1.0)
 
-    assert original_small < 1.0, "Small gradients shouldn't be clipped"
+    assert original_small < 1.0, f"Expected a norm below 1.0, got {original_small}"
+    assert np.array_equal(small_param.grad, [0.1, 0.2]), "Small gradients shouldn't be changed"
 
     print("✅ Gradient clipping works correctly!")
 
@@ -644,7 +652,7 @@ def trainer_init(self, model: Any, optimizer: Any, loss_fn: Any,
 Trainer.__init__ = trainer_init
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.__init__
 
 **What we're testing**: Trainer stores all components and initializes state correctly
@@ -718,7 +726,7 @@ We implement this in three modular steps: processing a single batch, executing a
 """
 
 # %% [markdown]
-"""
+r"""
 #### Step 1: Process a Single Batch
 
 The loss function returns a mean over the batch. Multiply it and its gradient
@@ -775,7 +783,7 @@ def _trainer_process_batch(self, inputs: Tensor, targets: Tensor) -> float:
 Trainer._process_batch = _trainer_process_batch
 
 # %% [markdown]
-"""
+r"""
 #### Step 2: Perform Optimizer Update
 
 When enough gradients have accumulated, divide their sum by the actual sample
@@ -817,7 +825,7 @@ def _trainer_optimizer_update(self, sample_count: int = 1) -> None:
 Trainer._optimizer_update = _trainer_optimizer_update
 
 # %% [markdown]
-"""
+r"""
 #### Step 3: Compose the Full Epoch Loop
 
 Now combine `_process_batch` and `_optimizer_update` into the complete
@@ -902,7 +910,7 @@ def trainer_train_epoch(self, dataloader: Iterable[Tuple[Tensor, Tensor]],
 Trainer.train_epoch = trainer_train_epoch
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer._process_batch
 
 **What we're testing**: A single forward-backward pass accumulates sample sums
@@ -945,7 +953,7 @@ if __name__ == "__main__":
     test_unit_trainer_process_batch()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer._optimizer_update
 
 **What we're testing**: Gradient clipping + optimizer step + zero_grad cycle
@@ -994,7 +1002,7 @@ if __name__ == "__main__":
     test_unit_trainer_optimizer_update()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.train_epoch
 
 **What we're testing**: The core training loop processes batches and updates parameters
@@ -1223,7 +1231,7 @@ def trainer_evaluate(self, dataloader: Iterable[Tuple[Tensor, Tensor]]) -> Tuple
 Trainer.evaluate = trainer_evaluate
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.evaluate
 
 **What we're testing**: Evaluation computes loss and accuracy without modifying the model
@@ -1287,13 +1295,20 @@ def test_unit_trainer_evaluate():
         (Tensor([[0.5, 1.0]]), Tensor([2]))
     ]
 
+    # Fix the weights so the answer is known: the scores are [x0, x1, 0], so the
+    # model picks class 0 and then class 1. The first is right, the second wrong.
+    weight, bias = cls_model.parameters()
+    weight.data = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+    bias.data = np.zeros(3, dtype=np.float32)
+    before = weight.data.copy()
+
     _, cls_accuracy = cls_trainer.evaluate(cls_dataloader)
     assert isinstance(cls_accuracy, (float, np.floating)), "Classification accuracy must be a float"
-    # accuracy is 0.0 or 1.0 here -- just verify it was actually computed (total > 0)
-    assert 0.0 <= cls_accuracy <= 1.0, f"Classification accuracy out of range: {cls_accuracy}"
+    assert cls_accuracy == 0.5, f"One of two predictions is right, expected 0.5, got {cls_accuracy}"
+    assert np.array_equal(weight.data, before), "evaluate() should not change the weights"
 
     print(f"  Regression  - loss: {eval_loss:.4f}, accuracy: {accuracy:.4f} (expected 0.0)")
-    print(f"  Classification - accuracy: {cls_accuracy:.4f} (range check passed)")
+    print(f"  Classification - accuracy: {cls_accuracy:.4f} (expected 0.5)")
     print("✅ Trainer.evaluate works correctly!")
 
 if __name__ == "__main__":
@@ -1390,7 +1405,7 @@ def trainer_save_checkpoint(self, path: str) -> None:
 Trainer.save_checkpoint = trainer_save_checkpoint
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.save_checkpoint
 
 **What we're testing**: Checkpoint file is created and contains all required state
@@ -1450,7 +1465,7 @@ if __name__ == "__main__":
 r"""
 ### Trainer.load_checkpoint: Resuming Training
 
-Loading restores model parameters, epoch counts, optimizer moment buffers, and learning rate telemetry. Given the same pseudo-random seed and next batch, resumed training produces bit-for-bit identical updates to an uninterrupted run:
+Loading restores model parameters, epoch counts, optimizer moment buffers, and learning rate telemetry. Given the same next batches, resumed training makes the same updates as an uninterrupted run. The checkpoint does not store the state of any random generator, so a model with Dropout will draw different masks:
 
 $$\text{checkpoint.pkl} \xrightarrow{\text{pickle.load()}} \mathcal{D}_{\text{checkpoint}} \implies \begin{cases} (t_{\text{epoch}}, t_{\text{step}}) \leftarrow (\mathcal{D}[\text{'epoch'}], \mathcal{D}[\text{'step'}]) \\ \boldsymbol{\Theta} \leftarrow \_ \text{set\_model\_state}(\mathcal{D}[\text{'model\_state'}]) \\ \mathbf{S}_{\text{opt}} \leftarrow \_ \text{set\_optimizer\_state}(\mathcal{D}[\text{'optimizer\_state'}]) \\ \text{policy}_{\text{lr}} \leftarrow \_ \text{set\_scheduler\_state}(\mathcal{D}[\text{'scheduler\_state'}]) \\ \mathcal{H} \leftarrow \mathcal{D}[\text{'history'}] \end{cases}$$
 
@@ -1507,7 +1522,7 @@ def trainer_load_checkpoint(self, path: str) -> None:
 Trainer.load_checkpoint = trainer_load_checkpoint
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.load_checkpoint
 
 **What we're testing**: Checkpoint loading restores exact training state
@@ -1550,6 +1565,9 @@ def test_unit_trainer_load_checkpoint():
     trainer.step = 0
     trainer.history = {'train_loss': [], 'eval_loss': [], 'learning_rates': []}
     trainer.training_mode = True
+    for param in model.parameters():
+        param.data = param.data + 1.0
+    optimizer.lr = 0.5
 
     # Restore
     trainer.load_checkpoint(checkpoint_path)
@@ -1564,6 +1582,7 @@ def test_unit_trainer_load_checkpoint():
     # Verify model weights restored
     restored_weights = model.parameters()[0].data
     assert np.allclose(restored_weights, original_weights), "Model weights should be restored"
+    assert optimizer.lr == 0.05, f"Learning rate should be restored to 0.05, got {optimizer.lr}"
 
     # Clean up
     os.remove(checkpoint_path)
@@ -1582,8 +1601,8 @@ Here we compose every subsystem built across Modules 01 through 08 into a comple
 | Stage | Component | Instantiation & Configuration | Operational Handoff |
 | :--- | :--- | :--- | :--- |
 | **1. Model Definition** | Custom Module / `Linear` | Define layers and forward pass | Yields parameter list $\mathcal{P}$ |
-| **2. Optimizer Setup** | `SGD` / `AdamW` | Bind parameter buffers and configure learning rate | Holds reference to parameter `.grad` |
-| **3. Objective Selection** | `MSELoss` / `CrossEntropy` | Define target loss function | Produces scalar loss and backward seeds |
+| **2. Optimizer Setup** | `SGD` / `AdamW` | Bind parameter buffers and configure learning rate | Holds the parameters and reads each `.grad` at every step |
+| **3. Objective Selection** | `MSELoss` / `CrossEntropyLoss` | Define target loss function | Produces scalar loss and backward seeds |
 | **4. Rate Schedule** | `CosineSchedule` | Set $\eta_{\max}, \eta_{\min}$, and total epochs | Updates `optimizer.lr` at epoch boundaries |
 | **5. Trainer Harness** | `Trainer` | Bind model, optimizer, loss, scheduler, and clipping threshold | Manages complete state lifecycle |
 | **6. Execution & Recovery** | `train_epoch` + `evaluate` | Loop over epochs, evaluate metrics, save checkpoint | Emits loss history and serialized checkpoint |
@@ -1721,7 +1740,7 @@ Gradient accumulation resolves the hardware memory wall by subdividing an effect
 | :--- | :--- | :--- | :--- |
 | **Peak Activation Memory** | $4\times$ footprint | $1\times$ footprint | Eliminates OOM crashes on constrained GPUs |
 | **Static State Memory** | $16\text{ B / param}$ | $16\text{ B / param}$ | Unchanged (weights, moments, gradients) |
-| **Mathematical Equivalence** | Exact sum over 256 samples | Exact sample-weighted sum | Identical descent trajectory and convergence |
+| **Mathematical Equivalence** | Exact sum over 256 samples | Exact sample-weighted sum | Same update as the full batch, up to rounding |
 | **Execution Trade-off** | Fewer kernel launches | $4\times$ sequential forward/backwards | Trades small kernel launch latency for memory viability |
 """
 
@@ -1773,7 +1792,7 @@ def analyze_training_memory():
 
     print("\n💡 Key Insights:")
     print("- Training memory = Parameters + Gradients + Optimizer State")
-    print("- SGD: 3× parameter memory (params + grads + momentum)")
+    print("- SGD with momentum: 3× parameter memory (params + grads + momentum)")
     print("- Adam: 4× parameter memory (params + grads + 2 moment buffers)")
     print("- Gradient accumulation reduces memory but increases training time")
 
@@ -1833,7 +1852,7 @@ def analyze_checkpoint_overhead():
     print("- Pickle's framing and metadata cost a roughly FIXED ~440 bytes here, not a percentage")
     print("  The same 439-442 B sits on top of 440 B of weights (99.8%) and of 40.4 KB (1.1%)")
     print("- So serialization overhead is a small-model problem; it vanishes as the model grows")
-    print("- This run used SGD(lr=0.01) with no momentum, so there is no optimizer state to save.")
+    print("- This run used SGD(lr=0.01) with no momentum, so there are no optimizer buffers to save.")
     print("  Adam's two moment buffers would triple the parameter bytes, saved via get_momentum_state()")
     print("- Use checkpoint frequency wisely in production (memory vs fault tolerance)")
 
@@ -1842,7 +1861,7 @@ if __name__ == "__main__":
     analyze_checkpoint_overhead()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1965,7 +1984,7 @@ def test_module():
     print("Run: tito module complete 08")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of training systems and their implications:
@@ -2022,7 +2041,7 @@ Answer these to deepen your understanding of training systems and their implicat
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Training Just Works
 
 **What you built:** A complete training infrastructure with Trainer, schedulers, and checkpoints.
@@ -2089,7 +2108,7 @@ if __name__ == "__main__":
     demo_training()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Training
 
 Congratulations! You've built the complete training infrastructure that orchestrates neural network learning!
