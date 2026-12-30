@@ -106,3 +106,12 @@ power and cold-start energy, and a power model calibrated on these runs.
 parallelism, from two declared tests. `../scripts/paper_scenarios.py` reads the fixed
 cost per step that Benchmark 2b quotes from it. Its README links to the plans, scripts
 and per-run records.
+
+# Measured GPU kernels and predictions against public serving data
+
+`gpu-kernels/` has the memory bandwidth and compute rates measured on 28 GPUs of six
+types (H100, H200, B200, B300, A100 and L4), and how well the roofline predicts
+transformer kernels with them. `public-serving/` compares MLSys·im's prefill and decode
+predictions with public InferenceX measurements of Llama-3.3-70B, first as shipped and
+with added inputs, and then on H200 and B200 with the inputs measured in `gpu-kernels/`.
+Their READMEs link to the plans, scripts and per-run records.
