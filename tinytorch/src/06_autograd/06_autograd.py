@@ -386,7 +386,7 @@ def _reduce_broadcast_grad(grad, original_shape):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Broadcast Gradient Reduction
 
 This test validates our gradient reduction helper handles all broadcasting scenarios.
@@ -448,7 +448,7 @@ if __name__ == "__main__":
     test_unit_reduce_broadcast_grad()
 
 # %% [markdown]
-"""
+r"""
 ### Add.backward: Gradient Rules for Addition
 
 Addition is the simplest gradient operation: gradients flow unchanged to both inputs.
@@ -550,7 +550,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Mul.backward: Gradient Rules for Element-wise Multiplication
 
 Element-wise multiplication follows the product rule of calculus.
@@ -648,7 +648,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Sub.backward: Gradient Rules for Subtraction
 
 Subtraction is mathematically simple but important for operations like normalization.
@@ -722,7 +722,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Div.backward: Gradient Rules for Division
 
 Division requires the quotient rule from calculus.
@@ -800,7 +800,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### MatMul.backward: Gradient Rules for Matrix Multiplication
 
 Matrix multiplication has more complex gradient rules based on matrix calculus.
@@ -924,7 +924,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Arithmetic Backward Passes
 
 Four arithmetic rules and the matrix multiply, checked before you go on to the
@@ -1026,7 +1026,7 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
+r"""
 ### Permute: Gradient Rules for Transpose and General Reordering
 
 Permute is transpose for more than two axes. The gradient is the same idea, with
@@ -1367,7 +1367,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Mean, Max, Copy, MaskedFill.backward: The Remaining Module 01 Operations
 
 Every operation Module 01 gave a forward needs a backward, or the first `loss.mean()` you write will stop here. These four are short:
@@ -1486,7 +1486,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Shape and Reduction Backward Passes
 
 This test validates the shape ops that move gradients around and the reductions
@@ -1569,7 +1569,7 @@ if __name__ == "__main__":
     test_unit_shape_reduction_backward()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Broadcasting in Gradients
 This test validates that gradient reduction works correctly when operations
 involve broadcasting. This is crucial for real-world training where bias terms,
@@ -1702,7 +1702,7 @@ if __name__ == "__main__":
     test_unit_broadcast_gradients()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Enhancing Tensor with Autograd Capabilities
 
 Now we'll enhance the existing Tensor class to use these gradient functions and build computation graphs automatically.
@@ -1732,7 +1732,7 @@ This means:
 """
 
 # %% [markdown]
-"""
+r"""
 ### Gradient Rules for Activations and Losses
 
 The Function classes above covered arithmetic and shape. This next group covers
@@ -1801,7 +1801,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### SigmoidFunction.backward: Gradient Rules for Sigmoid
 
 Sigmoid's derivative has a property worth exploiting: it can be written entirely
@@ -1870,7 +1870,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### TanhFunction.backward: Gradient Rules for Tanh
 
 Tanh is sigmoid's zero-centered cousin, and its gradient is also expressible from
@@ -1938,7 +1938,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### SoftmaxFunction.backward: Gradient Rules for a Coupled Output
 
 Softmax is the first backward here where outputs are not independent. Raising one
@@ -2091,7 +2091,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Activation Backward Passes
 
 Five activations, five derivatives, and no way to eyeball whether any of them is
@@ -2169,7 +2169,7 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
+r"""
 ### MSEFunction.backward: Gradient Rules for Mean Squared Error
 
 Loss functions are where the backward pass begins. MSE has the gentlest gradient
@@ -2242,7 +2242,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### BinaryCrossEntropyFunction.backward: Gradient Rules for Binary Cross-Entropy
 
 Binary cross-entropy is the loss for yes/no predictions. Its gradient looks
@@ -2339,7 +2339,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Softmax Probabilities, Reused from Module 02
 
 CrossEntropyFunction.backward needs the softmax probabilities of the logits as a
@@ -2356,7 +2356,7 @@ def _stable_softmax(logits_data):
     return SoftmaxFunction().forward(logits_data)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Stable Softmax Helper
 
 **What we're testing**: Numerically stable softmax computation
@@ -2397,7 +2397,7 @@ if __name__ == "__main__":
     test_unit_stable_softmax()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Loss Backward Passes
 
 A loss gradient is the first thing the whole backward pass consumes, so an error
@@ -2511,7 +2511,7 @@ def _one_hot_encode(targets, batch_size, num_classes):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: One-Hot Encoding Helper
 
 **What we're testing**: Conversion from class indices to one-hot vectors
@@ -2547,7 +2547,7 @@ if __name__ == "__main__":
     test_unit_one_hot_encode()
 
 # %% [markdown]
-"""
+r"""
 ### CrossEntropyFunction.backward: Gradient Rules for Cross-Entropy Loss
 
 The cross-entropy gradient combines three sub-computations:
@@ -2638,7 +2638,7 @@ def backward(self, grad_output):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### LogSoftmax.backward: Gradient Rules for Log-Softmax
 
 `log_softmax` from Module 04 is an operation too, and models that call it directly (rather than through `CrossEntropyLoss`) need its gradient.
@@ -3022,7 +3022,7 @@ def zero_grad(self):
     self.grad = None
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tensor Autograd Enhancement
 
 This test validates our enhanced Tensor class computes gradients correctly.
@@ -3069,7 +3069,7 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Gradients Through a Reused Tensor
 
 This test validates the topological traversal: a tensor consumed by more than
@@ -3142,7 +3142,7 @@ if __name__ == "__main__":
     test_unit_reused_tensor_gradients()
 
 # %% [markdown]
-"""
+r"""
 ### In-Place Operations Break Autograd
 
 **THIS IS THE MOST COMMON SILENT FAILURE IN TINYTORCH!**
@@ -3270,7 +3270,7 @@ never happened. Saving a pass is not worth a wrong gradient.
 """
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Computation Graph Memory
 
 Let's understand ONE key systems concept: **computation graph memory overhead**.
@@ -3350,7 +3350,7 @@ if __name__ == "__main__":
     analyze_computation_graph_memory()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -3470,7 +3470,7 @@ def test_module():
     print("Run: tito module complete 06")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Before we wrap up, reflect on these systems-level questions. Use only knowledge from Modules 01-05 (no forward references to concepts you haven't learned yet).
@@ -3573,7 +3573,7 @@ These questions prepare you for Module 07 (Optimizers), where you'll use these g
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Gradients Flow Automatically
 
 **What you built:** An autograd engine that computes gradients through computation graphs.
@@ -3617,7 +3617,7 @@ if __name__ == "__main__":
     demo_autograd()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Autograd Engine
 
 Congratulations! You've built the gradient engine that makes neural networks learn!

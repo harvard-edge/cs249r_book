@@ -115,7 +115,7 @@ BYTES_PER_FLOAT32 = 4  # Standard float32 size in bytes
 MB_TO_BYTES = 1_000_000  # Decimal megabyte (10^6 bytes), the convention used throughout TinyTorch
 
 # %% [markdown]
-"""
+r"""
 ## 💡 Introduction: Why Compression Matters
 
 Before we learn compression, let's profile a layer's weights with the Module 14
@@ -377,7 +377,7 @@ def measure_sparsity(model) -> float:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Sparsity Measurement
 
 This test validates our sparsity measurement function works correctly.
@@ -504,7 +504,7 @@ def magnitude_prune(model, sparsity: float = 0.9):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Magnitude Pruning
 
 This test validates magnitude-based pruning works correctly with threshold selection.
@@ -705,7 +705,7 @@ def structured_prune(model, prune_ratio: float = 0.5):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Structured Pruning
 
 This test validates structured pruning removes entire channels correctly.
@@ -761,7 +761,7 @@ if __name__ == "__main__":
     test_unit_structured_prune()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Low-Rank Approximation: Factorizing a Weight Matrix
 
 Low-rank approximation discovers that large weight matrices often contain redundant information that can be captured with much smaller matrices through mathematical decomposition.
@@ -901,7 +901,7 @@ def low_rank_approximate(
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Low-Rank Approximation
 
 This test validates SVD-based matrix factorization for compression.
@@ -1152,7 +1152,7 @@ class KnowledgeDistillation:
             return -np.mean(np.sum(labels * np.log(predictions + 1e-8), axis=1))
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Knowledge Distillation
 
 This test validates teacher-student knowledge transfer with temperature scaling.
@@ -1337,7 +1337,7 @@ def compress_model(model, compression_config: Dict[str, float]) -> Dict[str, Any
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Comprehensive Model Compression
 
 This test validates the complete compression pipeline with multiple techniques.
@@ -1387,7 +1387,7 @@ if __name__ == "__main__":
     test_unit_compress_model()
 
 # %% [markdown]
-"""
+r"""
 ### The Compressor Class: Consolidated for Export
 
 Now that we've implemented all compression techniques, let's create a consolidated class
@@ -1461,7 +1461,7 @@ class Compressor:
 # The Compressor class above delegates to those functions, providing an OOP interface for milestones.
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Compression Trade-offs
 
 Understanding the real-world effectiveness of different compression techniques through systematic measurement and comparison.
@@ -1470,7 +1470,7 @@ The fundamental challenge in model compression is balancing three competing obje
 """
 
 # %% [markdown]
-"""
+r"""
 ### Measuring Compression Impact with Profiler
 
 Now let's use the **Profiler** tool from Module 14 to measure the actual parameter reduction from pruning. This demonstrates the complete workflow: profile baseline (M14) → apply compression (M16) → measure impact (M14+M16).
@@ -1562,7 +1562,7 @@ if __name__ == "__main__":
     explore_compression_with_profiler()
 
 # %% [markdown]
-"""
+r"""
 #### Comparing Compression Techniques
 
 Let's analyze compression ratios across different techniques systematically.
@@ -1614,7 +1614,7 @@ if __name__ == "__main__":
     analyze_compression_techniques()
 
 # %% [markdown]
-"""
+r"""
 #### Knowledge Distillation Analysis
 
 Now let's analyze how knowledge distillation compares to other compression techniques for different compression ratios and accuracy preservation goals.
@@ -1664,7 +1664,7 @@ if __name__ == "__main__":
     analyze_distillation_effectiveness()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -1870,7 +1870,7 @@ r"""
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Pruning Creates Sparsity
 
 **What you built:** Pruning that zeros out small weights, creating sparse models.
@@ -1918,7 +1918,7 @@ if __name__ == "__main__":
     demo_compression()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Compression
 
 Congratulations! You've built the four compression techniques that shrink production models, and the measurements that say what each one actually bought.

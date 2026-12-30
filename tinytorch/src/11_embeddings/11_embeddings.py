@@ -195,14 +195,14 @@ $$H_{b, t, :} = E_{\text{token}}[X_{b, t}, :] + P[t, :]$$
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Embedding Systems
 
 Let's implement embedding systems from basic token lookup to sophisticated position-aware representations. We'll start with the core embedding layer and work up to complete systems.
 """
 
 # %% [markdown]
-"""
+r"""
 ### Gradient Computation for Embedding Lookups
 
 Now that you understand how embedding lookups work (index → row of the weight matrix),
@@ -308,7 +308,7 @@ class EmbeddingFunction(Function):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Embedding: The Lookup Table
 
 With `EmbeddingFunction.backward` written, the forward direction is almost anticlimactic:
@@ -425,7 +425,7 @@ class Embedding:
         return f"Embedding(vocab_size={self.vocab_size}, embed_dim={self.embed_dim})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Embedding.__init__
 
 **What we're testing**: Weight matrix initialization with correct shape and Xavier scaling
@@ -458,7 +458,7 @@ if __name__ == "__main__":
     test_unit_embedding_init()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Embedding.forward
 
 This test validates our Embedding class works correctly with various token indices and batch configurations.
@@ -520,7 +520,7 @@ if __name__ == "__main__":
     test_unit_embedding()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Embedding gradients
 
 The forward pass is a lookup, so it is hard to get wrong. The backward pass is
@@ -610,7 +610,7 @@ When the loss gradient $\frac{\partial \mathcal{L}}{\partial H} \in \mathbb{R}^{
 """
 
 # %% [markdown]
-"""
+r"""
 ### Implementing Learned Positional Encoding
 
 Let's build trainable positional embeddings that can learn position-specific patterns for our specific task.
@@ -755,7 +755,7 @@ class PositionalEncoding:
         return f"PositionalEncoding(max_seq_len={self.max_seq_len}, embed_dim={self.embed_dim})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: PositionalEncoding.__init__
 
 **What we're testing**: Position embedding matrix initialization with correct shape
@@ -793,7 +793,7 @@ if __name__ == "__main__":
     test_unit_positional_encoding_init()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: PositionalEncoding.forward
 
 This test validates our PositionalEncoding class works correctly with various sequence lengths and configurations.
@@ -971,7 +971,7 @@ def _compute_sinusoidal_table(max_len: int, embed_dim: int) -> np.ndarray:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Sinusoidal Table Computation
 
 This test validates the helper that builds the raw sin/cos table before it gets
@@ -1031,7 +1031,7 @@ if __name__ == "__main__":
     test_unit_sinusoidal_table()
 
 # %% [markdown]
-"""
+r"""
 ### Implementing Sinusoidal Positional Encodings
 
 Now we compose the table computation into the public API that returns a Tensor
@@ -1070,7 +1070,7 @@ def create_sinusoidal_embeddings(max_seq_len: int, embed_dim: int) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Sinusoidal Embeddings
 
 This test validates our sinusoidal positional encoding function creates correct mathematical patterns.
@@ -1279,7 +1279,7 @@ class EmbeddingLayer:
                 f"pos_encoding='{self.pos_encoding_type}')")
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: EmbeddingLayer Initialization
 
 This test validates that `__init__` correctly assembles sub-components for each
@@ -1437,7 +1437,7 @@ def emblayer_forward(self, tokens: Tensor, start_pos: int = 0) -> Tensor:
 EmbeddingLayer.forward = emblayer_forward
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Complete Embedding System
 
 This test validates our EmbeddingLayer combines all components correctly for production use.
@@ -1734,7 +1734,7 @@ if __name__ == "__main__":
     analyze_positional_encoding_strategies()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -1961,7 +1961,7 @@ A $256\text{K}$ vocabulary table is not sharded because it is too big for one de
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Tokens Become Vectors
 
 **What you built:** An embedding layer that converts token IDs to dense vectors.
@@ -2024,7 +2024,7 @@ if __name__ == "__main__":
     demo_embeddings()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Embeddings
 
 Congratulations! You've built a complete embedding system that transforms discrete tokens into learnable representations!

@@ -241,7 +241,7 @@ x_4 &= x_2 + \text{MLP}(x_3)
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Transformer Components
 
 Now we'll implement each transformer component with a clear understanding of their role in the overall architecture. We'll follow the pattern: **Explanation → Implementation → Test** for each component.
@@ -430,7 +430,7 @@ class LayerNorm:
         return [self.gamma, self.beta]
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Layer Normalization
 
 This test validates our LayerNorm implementation works correctly.
@@ -622,7 +622,7 @@ class MLP:
         return params
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: MLP (Feed-Forward Network)
 
 This test validates our MLP implementation works correctly.
@@ -836,7 +836,7 @@ class TransformerBlock:
         return params
 
 # %% [markdown]
-"""
+r"""
 ### The Causal Mask
 
 GPT is autoregressive, so position i may attend only to positions j ≤ i. The helper
@@ -879,7 +879,7 @@ def create_causal_mask(seq_len: int) -> Tensor:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Transformer Block
 
 This test validates our complete TransformerBlock implementation.
@@ -1277,7 +1277,7 @@ except ImportError:
     pass
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Complete Transformer Workflow
 
 Now that we've built all the components, let's see how they work together in a complete language modeling pipeline. This demonstrates the full power of the transformer architecture.
@@ -1517,7 +1517,7 @@ if __name__ == "__main__":
     analyze_attention_memory()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1685,7 +1685,7 @@ During generation with batch size $B=1$, the model operates in a strictly **memo
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Transformer Processes Sequences
 
 **What you built:** A complete transformer block with attention, MLPs, and residual connections.
@@ -1745,7 +1745,7 @@ if __name__ == "__main__":
     demo_transformers()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Transformers
 
 Congratulations! You've built the complete transformer architecture that powers modern language models like GPT, Claude, and ChatGPT!

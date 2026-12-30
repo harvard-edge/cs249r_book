@@ -194,7 +194,7 @@ Under causal masking, the attention matrix forms a lower-triangular probability 
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Scaled Dot-Product Attention
 
 Now let's implement the core attention mechanism that powers all transformer models. We'll build it from three small vectorized helpers (scores, scaling, masking) and then compose them, so each step of the O(n²) computation stays visible.
@@ -236,7 +236,7 @@ Step-by-Step Attention Computation:
 """
 
 # %% [markdown]
-"""
+r"""
 ### Computing Attention Scores
 
 The first step in attention is measuring how similar each query is to each key.
@@ -275,7 +275,7 @@ def _compute_attention_scores(Q: Tensor, K: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Attention Scores
 
 **What we're testing**: Q @ K^T produces correct similarity matrix shape and values
@@ -298,7 +298,7 @@ if __name__ == "__main__":
     test_unit_attention_scores()
 
 # %% [markdown]
-"""
+r"""
 ### Scaling Scores
 
 A dot product sums d_k independent products. For query/key entries with mean 0
@@ -340,7 +340,7 @@ def _scale_scores(scores: Tensor, d_k: int) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Score Scaling
 
 **What we're testing**: Scores are divided by sqrt(d_k) correctly
@@ -425,7 +425,7 @@ def _apply_mask(scores: Tensor, mask: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Causal Masking
 
 **What we're testing**: Future positions get set to negative infinity
@@ -450,7 +450,7 @@ if __name__ == "__main__":
     test_unit_apply_mask()
 
 # %% [markdown]
-"""
+r"""
 ### Bringing It Together: Scaled Dot-Product Attention
 
 Now that you have seen each piece -- scoring, scaling, and masking -- let's compose
@@ -543,7 +543,7 @@ def scaled_dot_product_attention(Q: Tensor, K: Tensor, V: Tensor, mask: Optional
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Scaled Dot-Product Attention
 
 This test validates our complete attention mechanism works correctly with proper shape handling and masking.
@@ -660,7 +660,7 @@ Multi-head attention provides $H$ specialized, independent attention patterns wi
 """
 
 # %% [markdown]
-"""
+r"""
 ### Splitting Heads
 
 Multi-head attention processes the same data through multiple independent "heads."
@@ -678,7 +678,7 @@ Example with embed_dim=64, num_heads=8, head_dim=8:
 """
 
 # %% [markdown]
-"""
+r"""
 ### Merging Heads
 
 After each head computes its own attention independently, we need to recombine
@@ -915,7 +915,7 @@ class MultiHeadAttention:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Split Heads
 
 **What we're testing**: 3D to 4D reshape correctly separates embedding into heads
@@ -940,7 +940,7 @@ if __name__ == "__main__":
     test_unit_split_heads()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Merge Heads
 
 **What we're testing**: 4D to 3D reshape correctly recombines heads into embedding
@@ -969,7 +969,7 @@ if __name__ == "__main__":
     test_unit_merge_heads()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Multi-Head Attention (End-to-End)
 
 **What we're testing**: Configuration, parameter counting, shape preservation, and masking support
@@ -1063,7 +1063,7 @@ if __name__ == "__main__":
     test_unit_multihead_attention()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Attention Patterns in Action
 
 Let's test our complete attention system with realistic scenarios and visualize actual attention patterns.
@@ -1340,7 +1340,7 @@ $$\text{Total Attention Activation Memory (all layers)} = B \times L \times H \t
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1490,7 +1490,7 @@ This immense activation footprint is why modern large-scale training pipelines e
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Attention Finds Relationships
 
 **What you built:** Attention mechanisms that let tokens interact with each other.
@@ -1549,7 +1549,7 @@ if __name__ == "__main__":
     demo_attention()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Attention
 
 Congratulations! You've built the attention mechanism that revolutionized deep learning!

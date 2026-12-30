@@ -118,7 +118,7 @@ DEFAULT_MIN_LR = 0.01  # Default minimum learning rate for cosine schedule
 DEFAULT_TOTAL_EPOCHS = 100  # Default total epochs for learning rate schedule
 
 # %% [markdown]
-"""
+r"""
 ## 💡 Introduction: What is Training?
 
 Training is the loop that turns a randomly initialized neural network into one that solves the problem. Nothing mysterious happens inside it. You show the model examples, it predicts, you measure how wrong it was, and you adjust its parameters so the next prediction lands closer. Every framework's training code is that sequence plus bookkeeping, and this module builds the bookkeeping.
@@ -271,7 +271,7 @@ class CosineSchedule:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: CosineSchedule
 
 This test validates our learning rate scheduling implementation.
@@ -408,7 +408,7 @@ def clip_grad_norm(parameters: List, max_norm: float = 1.0) -> float:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Gradient Clipping
 
 This test validates our gradient clipping implementation.
@@ -644,7 +644,7 @@ def trainer_init(self, model: Any, optimizer: Any, loss_fn: Any,
 Trainer.__init__ = trainer_init
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.__init__
 
 **What we're testing**: Trainer stores all components and initializes state correctly
@@ -718,7 +718,7 @@ We implement this in three modular steps: processing a single batch, executing a
 """
 
 # %% [markdown]
-"""
+r"""
 #### Step 1: Process a Single Batch
 
 The loss function returns a mean over the batch. Multiply it and its gradient
@@ -775,7 +775,7 @@ def _trainer_process_batch(self, inputs: Tensor, targets: Tensor) -> float:
 Trainer._process_batch = _trainer_process_batch
 
 # %% [markdown]
-"""
+r"""
 #### Step 2: Perform Optimizer Update
 
 When enough gradients have accumulated, divide their sum by the actual sample
@@ -817,7 +817,7 @@ def _trainer_optimizer_update(self, sample_count: int = 1) -> None:
 Trainer._optimizer_update = _trainer_optimizer_update
 
 # %% [markdown]
-"""
+r"""
 #### Step 3: Compose the Full Epoch Loop
 
 Now combine `_process_batch` and `_optimizer_update` into the complete
@@ -902,7 +902,7 @@ def trainer_train_epoch(self, dataloader: Iterable[Tuple[Tensor, Tensor]],
 Trainer.train_epoch = trainer_train_epoch
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer._process_batch
 
 **What we're testing**: A single forward-backward pass accumulates sample sums
@@ -945,7 +945,7 @@ if __name__ == "__main__":
     test_unit_trainer_process_batch()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer._optimizer_update
 
 **What we're testing**: Gradient clipping + optimizer step + zero_grad cycle
@@ -994,7 +994,7 @@ if __name__ == "__main__":
     test_unit_trainer_optimizer_update()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.train_epoch
 
 **What we're testing**: The core training loop processes batches and updates parameters
@@ -1223,7 +1223,7 @@ def trainer_evaluate(self, dataloader: Iterable[Tuple[Tensor, Tensor]]) -> Tuple
 Trainer.evaluate = trainer_evaluate
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.evaluate
 
 **What we're testing**: Evaluation computes loss and accuracy without modifying the model
@@ -1390,7 +1390,7 @@ def trainer_save_checkpoint(self, path: str) -> None:
 Trainer.save_checkpoint = trainer_save_checkpoint
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.save_checkpoint
 
 **What we're testing**: Checkpoint file is created and contains all required state
@@ -1507,7 +1507,7 @@ def trainer_load_checkpoint(self, path: str) -> None:
 Trainer.load_checkpoint = trainer_load_checkpoint
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Trainer.load_checkpoint
 
 **What we're testing**: Checkpoint loading restores exact training state
@@ -1842,7 +1842,7 @@ if __name__ == "__main__":
     analyze_checkpoint_overhead()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1965,7 +1965,7 @@ def test_module():
     print("Run: tito module complete 08")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of training systems and their implications:
@@ -2022,7 +2022,7 @@ Answer these to deepen your understanding of training systems and their implicat
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Training Just Works
 
 **What you built:** A complete training infrastructure with Trainer, schedulers, and checkpoints.
@@ -2089,7 +2089,7 @@ if __name__ == "__main__":
     demo_training()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Training
 
 Congratulations! You've built the complete training infrastructure that orchestrates neural network learning!

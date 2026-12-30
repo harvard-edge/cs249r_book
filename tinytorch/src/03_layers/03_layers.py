@@ -175,7 +175,7 @@ In a 2-layer classifier with ReLU:
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Layer Foundation
 
 Let's build our layer system step by step. We'll implement two essential layer types on top of a shared base class, then add a container that chains them:
@@ -191,7 +191,7 @@ Let's build our layer system step by step. We'll implement two essential layer t
 """
 
 # %% [markdown]
-"""
+r"""
 ### Layer Base Class: Foundation for All Layers
 
 All neural network layers share common functionality: forward pass, parameter management, and callable interface. The base Layer class provides this consistent interface.
@@ -460,7 +460,7 @@ class Linear(Layer):
         return f"Linear(in_features={self.in_features}, out_features={self.out_features}{bias_str})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Layer
 
 This test validates our Linear layer implementation works correctly.
@@ -525,7 +525,7 @@ if __name__ == "__main__":
     test_unit_linear_layer()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Edge Cases
 
 Additional tests for edge cases and error handling.
@@ -582,7 +582,7 @@ if __name__ == "__main__":
     test_unit_edge_cases_linear()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Linear Parameter Collection
 
 Tests to ensure Linear layer parameters can be collected for optimization.
@@ -831,7 +831,7 @@ class Dropout(Layer):
         return f"Dropout(p={self.p})"
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Dropout Decision Logic
 
 Before testing the full dropout forward pass, we verify the decision logic in
@@ -947,7 +947,7 @@ if __name__ == "__main__":
     test_unit_generate_dropout_mask()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Dropout Layer
 
 This test validates our Dropout layer implementation works correctly.
@@ -1038,7 +1038,7 @@ if __name__ == "__main__":
     test_unit_dropout_layer()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Sequential: Layer Container for Composition
 
 `Sequential` chains layers together, calling forward() on each in order.
@@ -1291,7 +1291,7 @@ if __name__ == "__main__":
     analyze_layer_performance()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1375,7 +1375,7 @@ def test_module():
     print("Run: tito module complete 03")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of layer operations and their systems implications:
@@ -1467,7 +1467,7 @@ Answer these to deepen your understanding of layer operations and their systems 
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Layers Transform Shapes
 
 **What you built:** Linear layers that transform data from one dimension to another.
@@ -1508,7 +1508,7 @@ if __name__ == "__main__":
     demo_layers()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Layers
 
 Congratulations! You've built the fundamental building blocks that make neural networks possible!

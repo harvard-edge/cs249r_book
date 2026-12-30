@@ -271,7 +271,7 @@ def log_softmax(x: Tensor, dim: int = -1) -> Tensor:
     return LogSoftmax.apply(x, dim=dim)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Log-Softmax
 
 This test validates our log_softmax function works correctly with numerical stability.
@@ -418,7 +418,7 @@ class MSELoss:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: MSE Loss
 
 This test validates our MSELoss implementation with various prediction scenarios.
@@ -619,7 +619,7 @@ class CrossEntropyLoss:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Cross-Entropy Loss
 
 This test validates our CrossEntropyLoss implementation with various confidence levels.
@@ -820,7 +820,7 @@ class BinaryCrossEntropyLoss:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Binary Cross-Entropy Loss
 
 This test validates our BinaryCrossEntropyLoss implementation with binary classification scenarios.
@@ -1255,7 +1255,7 @@ if __name__ == "__main__":
     analyze_production_patterns()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1576,7 +1576,7 @@ batch_128_loss = np.mean(losses[:128]) # 0.75: the added samples have higher los
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Loss Guides Learning
 
 **What you built:** Loss functions that measure how wrong predictions are.
@@ -1623,7 +1623,7 @@ if __name__ == "__main__":
     demo_losses()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Losses
 
 Congratulations! You've built the measurement system that enables all machine learning!

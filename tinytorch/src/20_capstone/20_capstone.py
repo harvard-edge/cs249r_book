@@ -344,7 +344,7 @@ Now let's build it!
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building a Simple Benchmark Model
 
 For this capstone, we'll use a simple MLP model. This keeps the focus on the benchmarking workflow rather than model complexity.
@@ -464,7 +464,7 @@ This compact architecture provides a fast benchmark probe, at the cost of being 
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SimpleMLP
 
 This test validates the SimpleMLP model works correctly for benchmarking demonstrations.
@@ -512,7 +512,7 @@ if __name__ == "__main__":
     test_unit_simple_mlp()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Measuring a Model End to End
 
 The BenchmarkReport class encapsulates all benchmark results and provides methods for comprehensive measurement and professional reporting.
@@ -784,7 +784,7 @@ This design decision ensures generated submissions are universally machine-reada
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BenchmarkReport
 
 This test validates the BenchmarkReport class captures all required metrics.
@@ -841,7 +841,7 @@ if __name__ == "__main__":
     test_unit_benchmark_report()
 
 # %% [markdown]
-"""
+r"""
 ### OlympicEvent: Applying the Capstone's Rules
 
 Module 19 measures models under a shared protocol. This capstone decides whether
@@ -903,7 +903,7 @@ def qualifies_event(metrics: Dict[str, Any], event: OlympicEvent) -> bool:
     return True  # All-around compares the separate metrics, without a floor.
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: qualifies_event
 
 This test validates the event eligibility rules, including the boundaries.
@@ -968,7 +968,7 @@ if __name__ == "__main__":
     test_unit_qualifies_event()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Turning Measurements into a Submission
 
 The core function that generates a standardized JSON submission from benchmark results.
@@ -1157,7 +1157,7 @@ In production ML, schema validation is what makes benchmarks trustworthy and com
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Submission Generation
 
 This test validates the submission generation creates proper JSON structure.
@@ -1209,7 +1209,7 @@ if __name__ == "__main__":
     test_unit_submission_generation()
 
 # %% [markdown]
-"""
+r"""
 ### The Field Contract, in Code
 
 Before a submission is worth comparing against anyone else's, it has to be
@@ -1308,7 +1308,7 @@ def validate_submission_schema(submission: Dict[str, Any]) -> bool:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Schema Validation
 
 This test validates submissions conform to the required schema.
@@ -1359,7 +1359,7 @@ if __name__ == "__main__":
     test_unit_submission_schema()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Submission with Optimization
 
 This test validates submissions with both baseline and optimized results.
@@ -1423,7 +1423,7 @@ if __name__ == "__main__":
     test_unit_submission_with_optimization()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Improvements Calculation
 
 This test validates the mathematical correctness of improvement metrics.
@@ -1509,7 +1509,7 @@ if __name__ == "__main__":
     test_unit_improvements_calculation()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: JSON Serialization
 
 This test validates save_submission() creates valid, round-trip compatible JSON.
@@ -1572,7 +1572,7 @@ if __name__ == "__main__":
     test_unit_json_serialization()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: From Model to Submission
 
 This section demonstrates the complete workflow from model to submission.
@@ -1672,7 +1672,7 @@ This workflow follows industry best practices for iterative optimization and dep
 """
 
 # %% [markdown]
-"""
+r"""
 ### Advanced Optimization Workflow
 
 This section runs one end-to-end pass with the modules the workflow actually imports:
@@ -1904,7 +1904,7 @@ This ensures downstream deployment pipelines know the exact sequence of graph lo
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -2269,7 +2269,7 @@ Congratulations. You went from a two-line `Tensor` wrapper to architecting, opti
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: You Built a Complete ML System
 
 **What you built:** A benchmarking and submission system for your TinyTorch models, and one

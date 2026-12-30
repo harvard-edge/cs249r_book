@@ -123,7 +123,7 @@ Let's implement each one with clear mathematical formulations and unit testing!
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Implementation: Building Activation Functions
 
 ### Implementation Pattern
@@ -241,7 +241,7 @@ class Sigmoid:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Sigmoid
 
 This test validates sigmoid activation behavior.
@@ -369,7 +369,7 @@ class ReLU:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: ReLU
 
 This test validates ReLU activation behavior.
@@ -494,7 +494,7 @@ class Tanh:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tanh
 
 This test validates tanh activation behavior.
@@ -637,7 +637,7 @@ class GELU:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: GELU
 
 This test validates GELU activation behavior.
@@ -789,7 +789,7 @@ class Softmax:
         return self.forward(x, dim)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Softmax
 
 This test validates softmax activation behavior.
@@ -851,7 +851,7 @@ if __name__ == "__main__":
     test_unit_softmax()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Bringing It Together
 
 Now let's run all five activation functions on one shared input and read their
@@ -882,7 +882,7 @@ if __name__ == "__main__":
 
 
 # %% [markdown]
-"""
+r"""
 ### Understanding the Output Patterns
 
 From the demonstration above, notice how each activation serves a different purpose:
@@ -897,7 +897,7 @@ These different behaviors make each activation suitable for different computatio
 """
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Activation Computation Costs
 
 Let's understand ONE key systems concept: **computational cost differences between activations**.
@@ -987,7 +987,7 @@ if __name__ == "__main__":
     analyze_activation_performance()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1079,7 +1079,7 @@ def test_module():
 
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of activation functions and their systems implications:
@@ -1166,7 +1166,7 @@ Answer these to deepen your understanding of activation functions and their syst
 
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Activations Add Intelligence
 
 **What you built:** Five activation functions that introduce nonlinearity to neural networks.
@@ -1215,7 +1215,7 @@ if __name__ == "__main__":
     demo_activations()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Activations
 
 Congratulations! You've built the intelligence engine of neural networks!

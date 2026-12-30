@@ -151,7 +151,7 @@ The Dataset class provides a uniform interface for accessing data, regardless of
 """
 
 # %% [markdown]
-"""
+r"""
 ### Dataset Base Class Implementation
 
 First, we implement the abstract Dataset base class that defines the interface.
@@ -212,7 +212,7 @@ class Dataset(ABC):
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Dataset Abstract Base Class
 
 This test validates our Dataset abstract base class is properly defined.
@@ -309,7 +309,7 @@ The key insight: TensorDataset transforms "arrays of data" into "a dataset that 
 """
 
 # %% [markdown]
-"""
+r"""
 ### TensorDataset Implementation
 
 Now we implement TensorDataset for tensor-based data storage.
@@ -442,7 +442,7 @@ class TensorDataset(Dataset):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: TensorDataset
 
 This test validates our TensorDataset implementation works correctly with tensor-based data.
@@ -554,7 +554,7 @@ This transforms the dataset from "access one sample" to "iterate through batches
 """
 
 # %% [markdown]
-"""
+r"""
 ### DataLoader Implementation
 
 Now we implement the DataLoader class with batching and shuffling support.
@@ -722,7 +722,7 @@ class DataLoader:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: DataLoader
 
 This test validates our DataLoader implementation with batching and shuffling.
@@ -796,7 +796,7 @@ if __name__ == "__main__":
     test_unit_dataloader()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: DataLoader Deterministic Shuffling
 
 This test validates deterministic shuffling with fixed random seeds.
@@ -1084,7 +1084,7 @@ def _pad_image(data: np.ndarray, padding: int, layout: Optional[str] = None) -> 
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: _pad_image
 
 **What we're testing**: Zero-padding applied correctly to spatial dimensions only
@@ -1179,7 +1179,7 @@ def _random_crop_region(padded_h: int, padded_w: int, target_h: int, target_w: i
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: _random_crop_region
 
 **What we're testing**: Random positions fall within valid bounds for all cases
@@ -1351,7 +1351,7 @@ class RandomCrop:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### Compose: Chaining Transforms
 
 Augmentations are rarely used alone. `Compose` takes a list of transforms and
@@ -1392,7 +1392,7 @@ class Compose:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Data Augmentation Transforms
 
 This test validates our augmentation implementations.
@@ -1688,14 +1688,14 @@ These patterns will save you hours of debugging and help you build robust data p
 """
 
 # %% [markdown]
-"""
+r"""
 ### Bringing It Together
 
 Let's test how our DataLoader integrates with a complete training workflow, simulating real ML pipeline usage.
 """
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Training Workflow
 
 **What we're testing**: Complete training loop with train/val split
@@ -2013,7 +2013,7 @@ if __name__ == "__main__":
     analyze_collation_overhead()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -2274,7 +2274,7 @@ These patterns are why the same DataLoader API works whether the dataset holds a
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: DataLoader Batches Your Data
 
 **What you built:** A complete data loading pipeline with Dataset abstraction, TensorDataset for tensor-based data, and DataLoader with batching and shuffling.
@@ -2317,7 +2317,7 @@ if __name__ == "__main__":
     demo_dataloader()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: DataLoader
 
 Congratulations! You've built a complete data loading pipeline for ML training!

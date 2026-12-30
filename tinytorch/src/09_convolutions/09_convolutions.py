@@ -258,7 +258,7 @@ $$32 \times 64 \times 224 \times 224 \times 3 \times 3 \times 3 = \mathbf{2{,}77
 """
 
 # %% [markdown]
-"""
+r"""
 ### Shared Input Validation
 
 All spatial operations (Conv2d, MaxPool2d, AvgPool2d) require 4D inputs shaped
@@ -907,7 +907,7 @@ if __name__ == "__main__":
     test_unit_conv2d_convolve_loops()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Conv2d Forward (Composition)
 
 This test validates the complete `forward` method that composes all helpers
@@ -1733,7 +1733,7 @@ class AvgPool2d:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AvgPool2d Output Shape
 
 This test validates that `_compute_pool_output_shape` correctly computes
@@ -2146,7 +2146,7 @@ class BatchNorm2d:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d._validate_input
 
 **What we're testing**: Input shape validation catches common mistakes
@@ -2185,7 +2185,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_validate_input()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d._get_stats
 
 **What we're testing**: Statistics computation in training vs eval mode
@@ -2227,7 +2227,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_get_stats()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d
 
 This test validates batch normalization implementation.
@@ -2318,7 +2318,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BatchNorm2d Gradients
 
 **What we're testing**: That gamma and beta receive gradients, and that the
@@ -2408,7 +2408,7 @@ if __name__ == "__main__":
     test_unit_batchnorm2d_gradients()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Pooling Operations
 
 This test validates both max and average pooling implementations.
@@ -2638,7 +2638,7 @@ class SimpleCNN:
         return self.forward(x)
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SimpleCNN Integration
 
 This test validates that spatial operations work together in a complete CNN architecture.
@@ -2697,7 +2697,7 @@ if __name__ == "__main__":
     test_unit_simple_cnn()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Spatial Operation Performance
 
 Let's understand ONE key systems concept: **computational complexity and memory trade-offs in spatial operations**.
@@ -2808,7 +2808,7 @@ if __name__ == "__main__":
     analyze_pooling_effects()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.

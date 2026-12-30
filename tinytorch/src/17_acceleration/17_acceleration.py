@@ -290,7 +290,7 @@ def vectorized_matmul(a: Tensor, b: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Vectorized Matrix Multiplication
 
 This test validates that replacing explicit loops with a single vectorized call
@@ -457,7 +457,7 @@ def fused_gelu(x: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Fused GELU
 
 This test validates the fused GELU activation against the mathematical
@@ -517,7 +517,7 @@ if __name__ == "__main__":
     test_unit_fused_gelu()
 
 # %% [markdown]
-"""
+r"""
 ### Unfused GELU: One Tensor per Step
 
 The next function is the deliberately unfused counterpart. It writes the same GELU as eight
@@ -588,7 +588,7 @@ def unfused_gelu(x: Tensor) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Kernel Fusion Performance Impact
 
 This test compares the compact NumPy expression with retained Tensor intermediates.
@@ -830,7 +830,7 @@ def tiled_matmul(a: Tensor, b: Tensor, tile_size: int = 64) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tiled Matrix Multiplication
 
 This test validates that blocking the loops preserves the result.
@@ -1055,7 +1055,7 @@ def im2col(x: Tensor, kernel_size: int, stride: int = 1, padding: int = 0) -> Te
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col
 
 This test validates the patch matrix against patches written out by hand.
@@ -1221,7 +1221,7 @@ def im2col_conv2d(x: Tensor, weight: Tensor, bias: Optional[Tensor] = None,
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col Convolution
 
 This test validates the matrix-multiply convolution against Module 09's loops.
@@ -1408,7 +1408,7 @@ def col2im(cols: Tensor, x_shape: Tuple[int, int, int, int], kernel_size: int,
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: col2im
 
 This test validates col2im as the exact reverse of im2col.
@@ -1571,7 +1571,7 @@ class Im2colConv2dFunction(Function):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: im2col Convolution Gradients
 
 This test validates the im2col backward pass against Module 09's loops.
@@ -1636,7 +1636,7 @@ if __name__ == "__main__":
     test_unit_im2col_conv2d_function()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: Measuring Acceleration Gains with Profiler
 
 Now let's use the **Profiler** tool you built in Module 14 to measure the actual performance improvements from vectorization. This demonstrates the full workflow: build profiling tools (M14), apply optimizations (M15-M17), measure gains.
@@ -1783,7 +1783,7 @@ if __name__ == "__main__":
     explore_acceleration_with_profiler()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Performance Scaling Patterns
 
 Let's analyze how our acceleration techniques perform across different scenarios and understand their scaling characteristics.
@@ -1846,7 +1846,7 @@ if __name__ == "__main__":
     analyze_vectorization_scaling()
 
 # %% [markdown]
-"""
+r"""
 ### Does Our Tiling Actually Help?
 
 The L1 residency derivation earlier in this module said three `t × t` float32
@@ -2007,7 +2007,7 @@ if __name__ == "__main__":
     analyze_arithmetic_intensity()
 
 # %% [markdown]
-"""
+r"""
 ### Memory Efficiency Analysis
 
 Understanding memory allocation patterns is crucial for performance.
@@ -2066,7 +2066,7 @@ if __name__ == "__main__":
     analyze_memory_efficiency()
 
 # %% [markdown]
-"""
+r"""
 ### Convolution Lowering Analysis
 
 im2col makes two claims: the matrix multiply is much faster than Module 09's
@@ -2173,7 +2173,7 @@ if __name__ == "__main__":
     analyze_im2col_tradeoff()
 
 # %% [markdown]
-"""
+r"""
 ### Optimization Insights: Production Acceleration Strategy
 
 The measurements above cover what this module built. Choosing between techniques
@@ -2212,7 +2212,7 @@ says the simple thing has run out, and profile before and after every step.
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that all acceleration components work together correctly.
@@ -2458,7 +2458,7 @@ Your `Im2colConv2dFunction` saves the unrolled patch matrix in forward and consu
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Leaving the Interpreter Is the Whole Speedup
 
 **What you built:** Vectorized operations, blocked matrix multiplication, a
@@ -2517,7 +2517,7 @@ if __name__ == "__main__":
     demo_acceleration()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Acceleration
 
 Congratulations! You've mastered the fundamental techniques for accelerating neural networks!

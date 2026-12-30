@@ -343,7 +343,7 @@ def _extract_gradient(self, param: Tensor) -> np.ndarray:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Gradient Extraction
 
 This test validates that `_extract_gradient` correctly handles both
@@ -388,7 +388,7 @@ if __name__ == "__main__":
     test_unit_extract_gradient()
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Base Optimizer
 
 This test validates our base Optimizer class works correctly.
@@ -671,7 +671,7 @@ class SGD(Optimizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: SGD Optimizer
 
 This test validates our SGD implementation works correctly.
@@ -927,7 +927,7 @@ def _update_moments(self, i: int, grad_data: np.ndarray) -> tuple:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Moment Updates
 
 This test validates that `_update_moments` correctly computes exponential
@@ -1048,7 +1048,7 @@ def step(self):
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Optimizer
 
 This test validates our Adam implementation works correctly.
@@ -1285,7 +1285,7 @@ def _update_moments(self, i: int, grad_data: np.ndarray) -> tuple:
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AdamW Moment Updates
 
 This test validates that AdamW's `_update_moments` computes the same EMA
@@ -1407,7 +1407,7 @@ def step(self):
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: AdamW Optimizer
 
 This test validates our AdamW implementation with decoupled weight decay.
@@ -1489,7 +1489,7 @@ if __name__ == "__main__":
     test_unit_adamw_optimizer()
 
 # %% [markdown]
-"""
+r"""
 ### Checkpointing Adam's Moments
 
 Module 08's Trainer will save optimizer state through three small methods that SGD
@@ -1544,7 +1544,7 @@ for _cls in (Adam, AdamW):
     _cls.set_momentum_state = _adam_set_momentum_state
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Adam Checkpoint State
 
 **What we're testing**: get_momentum_state / set_momentum_state round trip for Adam and AdamW
@@ -1777,7 +1777,7 @@ if __name__ == "__main__":
     analyze_optimizer_convergence_behavior()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly.
@@ -1891,7 +1891,7 @@ def test_module():
     print("Run: tito module complete 07")
 
 # %% [markdown]
-"""
+r"""
 ## 🤔 ML Systems Reflection Questions
 
 Answer these to deepen your understanding of optimizer operations and their systems implications:
@@ -1986,7 +1986,7 @@ Answer these to deepen your understanding of optimizer operations and their syst
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Optimizers Update Weights
 
 **What you built:** Optimization algorithms (SGD, Adam) that update neural network weights.
@@ -2029,7 +2029,7 @@ if __name__ == "__main__":
     demo_optimizers()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Optimizers
 
 Congratulations! You've built sophisticated optimization algorithms that power modern neural network training!

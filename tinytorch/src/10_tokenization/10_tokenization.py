@@ -259,7 +259,7 @@ class Tokenizer:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Base Tokenizer Interface
 
 This test validates our base tokenizer defines the correct interface for all implementations.
@@ -464,7 +464,7 @@ class CharTokenizer(Tokenizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Character Tokenizer
 
 This test validates our character tokenizer works correctly with vocabulary building, encoding, and decoding.
@@ -517,7 +517,7 @@ if __name__ == "__main__":
     test_unit_char_tokenizer()
 
 # %% [markdown]
-"""
+r"""
 Character tokenization provides a simple, robust foundation for text processing. The key insight is that with a small vocabulary (typically <100 characters), we can represent any text drawn from the characters the corpus contained; only a character the corpus never showed falls back to `<UNK>`, which the test above exercised with `'!'`.
 
 **Trade-offs**:
@@ -650,7 +650,7 @@ def _count_byte_pairs(word_tokens: Dict[str, List[str]], word_freq: Counter) -> 
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Count Byte Pairs
 
 **What we're testing**: Frequency-weighted pair counting across multiple words
@@ -773,7 +773,7 @@ def _merge_pair(word_tokens: Dict[str, List[str]], pair: Tuple[str, str]) -> str
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Merge Pair
 
 **What we're testing**: In-place merging of a specific pair across all word token lists
@@ -1181,7 +1181,7 @@ class BPETokenizer(Tokenizer):
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: BPE Tokenizer
 
 This test validates our BPE tokenizer learns merge rules and correctly encodes/decodes text.
@@ -1419,7 +1419,7 @@ def analyze_tokenization(texts: List[str], tokenizer: Tokenizer) -> Dict[str, Un
 
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Tokenization Utilities
 
 This test validates our utility functions for tokenizer creation, dataset processing, and analysis.
@@ -1463,7 +1463,7 @@ if __name__ == "__main__":
     test_unit_tokenization_utils()
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Tokenization Trade-offs
 
 Let's understand the key systems concepts in tokenization: **vocabulary size vs sequence length trade-offs** and **memory implications**.
@@ -1520,7 +1520,7 @@ if __name__ == "__main__":
     analyze_tokenization_strategies()
 
 # %% [markdown]
-"""
+r"""
 ### Memory Profiling: Actual Tokenizer Memory Usage
 
 Let's measure the real memory footprint of different tokenization strategies. This is crucial for understanding resource requirements in production systems.
@@ -1587,7 +1587,7 @@ if __name__ == "__main__":
     analyze_tokenization_memory()
 
 # %% [markdown]
-"""
+r"""
 ### Performance Benchmarking: Encoding/Decoding Speed
 
 Speed matters in production! Let's measure how fast different tokenizers can process text.
@@ -1649,7 +1649,7 @@ if __name__ == "__main__":
     benchmark_tokenization_speed()
 
 # %% [markdown]
-"""
+r"""
 ### Scaling Analysis: How BPE Training Time Grows
 
 Understanding algorithmic complexity helps us predict performance on larger datasets.
@@ -1745,7 +1745,7 @@ Because attention scales **quadratically** with sequence length $T$ while embedd
 """
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Let's test our complete tokenization system to ensure everything works together.
@@ -1917,7 +1917,7 @@ while the KV cache written during autoregressive generation scales linearly in $
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Text Becomes Tokens
 
 **What you built:** Tokenizers that convert text into numerical sequences that neural networks can process.
@@ -1970,7 +1970,7 @@ if __name__ == "__main__":
     demo_tokenization()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Tokenization
 
 Congratulations! You've built a complete tokenization system for converting text to numerical representations!

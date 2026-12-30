@@ -118,7 +118,7 @@ BYTES_PER_INT8 = 1  # INT8 size in bytes
 MB_TO_BYTES = 1_000_000  # Decimal megabyte (10^6 bytes), the convention used throughout TinyTorch
 
 # %% [markdown]
-"""
+r"""
 ## 💡 Introduction: Why Quantization Matters
 
 Before we learn quantization, let's profile a model to see how much memory
@@ -480,7 +480,7 @@ def quantize_int8(tensor: Tensor) -> Tuple[Tensor, float, int]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: INT8 Quantization
 
 This test validates our INT8 quantization function works correctly with various data types and edge cases.
@@ -647,7 +647,7 @@ def dequantize_int8(q_tensor: Tensor, scale: float, zero_point: int) -> Tensor:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: INT8 Dequantization
 
 This test validates our dequantization function correctly restores FP32 values from INT8.
@@ -956,7 +956,7 @@ class QuantizedLinear:
         ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: QuantizedLinear
 
 This test validates our QuantizedLinear layer works correctly and achieves memory savings.
@@ -1041,7 +1041,7 @@ if __name__ == "__main__":
     test_unit_quantized_linear()
 
 # %% [markdown]
-"""
+r"""
 ## 🏗️ Collecting Layer Inputs: Calibration Data Flow
 
 ### The Model Quantization Challenge
@@ -1145,7 +1145,7 @@ def _collect_layer_inputs(model, layer_index: int, calibration_data: List[Tensor
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Collect Layer Inputs
 
 This test validates that we correctly forward calibration data through preceding layers.
@@ -1251,7 +1251,7 @@ def _quantize_single_layer(layer: Linear, calibration_inputs: Optional[List[Tens
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Quantize Single Layer
 
 This test validates that we correctly quantize one Linear layer with optional calibration.
@@ -1372,7 +1372,7 @@ def quantize_model(model, calibration_data: Optional[List[Tensor]] = None) -> No
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Model Quantization
 
 This test validates our model quantization function correctly replaces Linear layers with QuantizedLinear.
@@ -1511,7 +1511,7 @@ def _measure_layer_bytes(layer, is_quantized: bool = False) -> Tuple[int, int]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Measure Layer Bytes
 
 This test validates that we correctly measure bytes for both FP32 and quantized layers.
@@ -1637,7 +1637,7 @@ def analyze_model_sizes(original_model, quantized_model) -> Dict[str, float]:
     ### END SOLUTION
 
 # %% [markdown]
-"""
+r"""
 ### 🧪 Unit Test: Model Size Analysis
 
 This test validates our model size analysis function correctly measures compression.
@@ -1695,7 +1695,7 @@ if __name__ == "__main__":
     test_unit_analyze_model_sizes()
 
 # %% [markdown]
-"""
+r"""
 ## 🔧 Integration: The Quantizer Class
 
 Now that we've implemented all quantization components, let's create consolidated classes
@@ -1790,7 +1790,7 @@ class Quantizer:
 # The Quantizer class above delegates to those functions, providing an OOP interface for milestones.
 
 # %% [markdown]
-"""
+r"""
 ## 📊 Systems Analysis: Quantization in Production
 
 Now let's measure the real-world impact of quantization through systematic analysis.
@@ -1888,7 +1888,7 @@ Empirical sensitivity profiling reveals that certain network components (e.g., t
 """
 
 # %% [markdown]
-"""
+r"""
 ### Modeling Quantization Savings from a Profiler Baseline
 
 Now let's use the Profiler from Module 14 to measure the FP32 baseline, then model what packed INT8 storage would save. TinyTorch keeps the codes in float32, so the Profiler itself sees no reduction. This demonstrates end-to-end workflow: profile baseline (M14) -> apply quantization (M15) -> model savings (M15).
@@ -1959,7 +1959,7 @@ if __name__ == "__main__":
     explore_quantization_with_profiler()
 
 # %% [markdown]
-"""
+r"""
 ## 🧪 Module Integration Test
 
 Final validation that everything works together correctly before module completion.
@@ -2128,7 +2128,7 @@ In mobile and edge deployment scenarios:
 """
 
 # %% [markdown]
-"""
+r"""
 ## ⭐ Aha Moment: Quantization Shrinks Models
 
 **What you built:** An INT8 quantization simulator with calibration and packed-storage accounting.
@@ -2178,7 +2178,7 @@ if __name__ == "__main__":
     demo_quantization()
 
 # %% [markdown]
-"""
+r"""
 ## 🚀 MODULE SUMMARY: Quantization
 
 You've built an INT8 quantization simulator that measures rounding error and models packed storage savings!
