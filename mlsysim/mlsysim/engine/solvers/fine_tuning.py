@@ -101,7 +101,9 @@ class TargetMaskModel(ForwardModel):
             validate_count(count, name, minimum=0)
         if prompt + task < 1:
             raise ValueError("give at least one prompt or task token: nothing comes before the first token to predict it")
-        if not 0 <= unselected_response < response:
+        validate_count(response, "response")
+        validate_count(unselected_response, "unselected_response", minimum=0)
+        if unselected_response >= response:
             raise ValueError("unselected responses must be fewer than all responses")
         stored = prompt + task + rationale + response + observation
         predicted = stored - 1
