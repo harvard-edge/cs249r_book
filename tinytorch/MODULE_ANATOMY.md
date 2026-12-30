@@ -102,7 +102,13 @@ Each component the student writes is three cells, in this order:
 what the student is about to build and why, with the math or the algorithm if
 the 📐 section did not already cover it. Every `solution: true` cell must be
 preceded by a markdown cell (gate: `pedagogy: every exercise has a markdown cell
-explaining it first`).
+explaining it first`). The same holds for supplied helpers, setup cells, and
+analysis cells: every code cell except the final runner has a text cell above it
+(gate: `pedagogy: every code cell has a text cell above it`).
+
+Every text cell opens with `# %% [markdown]` and `r"""`, and closes with `"""`.
+The `r` keeps LaTeX commands from being read as Python escapes (gate: `format:
+every text cell opens with a raw string`).
 
 **2. The solution cell (code).**
 
@@ -296,12 +302,15 @@ are not relitigated one module at a time.
 - **Missing code is a failure.** Progressive tests must fail when a required
   implementation is missing or has the wrong API; an exception handler cannot
   replace that failure with `assert True`. A release gate checks this pattern.
+- **Text before every code cell.** The 2026-12-30 audit found supplied helpers
+  and analysis cells with no introduction in fifteen modules, and 246 text cells
+  that opened with a plain string. Both are fixed, and each has a gate.
 
 ## 10. Checking a module
 
 ```bash
 python3 -m tito.main dev export --all         # regenerate reference notebooks and exports
-python3 tools/release_check.py --fast          # 34 gates (two slow gates omitted)
+python3 tools/release_check.py --fast          # 36 gates (two slow gates omitted)
 python3 tools/validate_nbgrader_config.py      # expect Passed: 20, Failed: 0
 python3 book/tools/listings.py --check
 python3 tools/release_check.py                 # adds the notebook run and full pytest
