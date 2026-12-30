@@ -17,8 +17,13 @@ import os
 import re
 import shutil
 import sys
+from datetime import datetime
+from unittest.mock import MagicMock, patch
 
 import pytest
+
+from tito.core.config import CLIConfig
+from tito.core.submission import SubmissionHandler
 
 from .student_tree import StudentTree, assert_clean
 
@@ -317,6 +322,17 @@ def test_m8_completed_module_is_exported_and_recorded(completed):
     assert "01" in _recorded(completed)
 
 
+def test_m8_completion_date_is_recorded_and_uploaded(completed):
+    """Community sync says it uploads when each module was completed, so the record must hold it."""
+    dates = completed.progress()["completion_dates"]
+    assert list(dates) == ["01"], dates
+    datetime.fromisoformat(dates["01"])
+    config = CLIConfig.from_project_root(completed.root)
+    with patch("tito.core.auth.get_user_email", return_value="student@example.com"):
+        payload = SubmissionHandler(config, MagicMock()).assemble_payload()
+    assert payload["module_progress"]["completion_dates"] == dates
+
+
 def test_m8_health_after_completing_01_is_green(completed):
     result = completed.tito("system", "health")
     assert result.code == 0, result
@@ -524,6 +540,7 @@ def test_m15_corrupted_progress_is_kept_and_a_new_record_started(completed):
     {"completed_modules": ["01_tensor", "01"], "last_worked": "01_tensor"},  # folder form, duplicate
     {"completed_modules": ["01"], "last_worked": 42, "last_completed": "nope"},
     {"completed_modules": ["01", None, {}], "started_modules": [2]},  # junk entries are dropped
+    {"completed_modules": ["01"], "completion_dates": ["01"]},           # dates in the wrong shape
     {"completed_modules": ["01", "9" * 5000]},                           # a huge number
 ])
 def test_m15_every_command_reads_a_messy_record_the_same_way(completed, record):
@@ -640,6 +657,7 @@ def test_m15_after_resetting_a_module_every_command_agrees_on_the_next_step(comp
 def test_m15_resetting_a_completed_module_clears_last_completed(completed):
     assert completed.tito("module", "reset", "01", "--force").code == 0
     assert completed.progress()["last_completed"] is None
+    assert completed.progress()["completion_dates"] == {}
 
 
 def test_m15_reset_all_without_a_module_source_keeps_progress(started):
@@ -921,9 +939,11 @@ def test_m19_start_twice_keeps_the_students_notebook(started):
 
 
 def test_m19_complete_twice_stays_complete(completed):
+    first_date = completed.progress()["completion_dates"]["01"]
     result = completed.tito("module", "complete", "01")
     assert result.code == 0, result
     assert "01" in _recorded(completed)
+    assert completed.progress()["completion_dates"] == {"01": first_date}
     assert completed.export().exists()
 
 

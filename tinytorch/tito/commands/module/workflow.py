@@ -14,6 +14,7 @@ import subprocess
 from ...core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1827,6 +1828,8 @@ class ModuleWorkflowCommand(BaseCommand):
 
         if module_number not in progress['completed_modules']:
             progress['completed_modules'].append(module_number)
+            # Completing it again keeps the first date, as milestones do.
+            progress['completion_dates'][module_number] = datetime.now().isoformat()
 
         # Remove from started modules when completing (prevent double-tracking)
         if 'started_modules' in progress and module_number in progress['started_modules']:

@@ -32,6 +32,7 @@ def empty_progress() -> dict:
         "completed_modules": [],
         "last_worked": None,
         "last_completed": None,
+        "completion_dates": {},  # {"01": "<ISO time>"}, for completed modules only
         "last_updated": None,
     }
 
@@ -104,6 +105,11 @@ def _clean(data: dict) -> dict:
         record[key] = ids
     for key in _ID_FIELDS:
         record[key] = module_id(record[key]) if record[key] is not None else None
+    dates = record["completion_dates"] if isinstance(record["completion_dates"], dict) else {}
+    record["completion_dates"] = {
+        module_id(entry): when for entry, when in dates.items()
+        if module_id(entry) in record["completed_modules"]
+    }
     return record
 
 
