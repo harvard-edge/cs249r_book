@@ -28,7 +28,7 @@ $$\mathbf{X} \in \text{Tensor (data)} \xrightarrow{\text{Parameterization}} \mat
 
 ## 🎯 Learning Objectives
 By the end of this module, you will:
-1. Implement 5 core activation functions (Sigmoid, ReLU, Tanh, GELU, Softmax)
+1. Implement Sigmoid, ReLU, and Softmax, and read the supplied Tanh and GELU
 2. Understand how nonlinearity enables neural network intelligence
 3. Test activation behaviors and output ranges
 4. Connect activations to real neural network components
@@ -80,6 +80,13 @@ import numpy as np
 
 # Import from TinyTorch package (previous modules must be completed and exported)
 from tinytorch.core.tensor import Tensor, Function
+
+# %% [markdown]
+r"""
+### Notebook Constants
+
+The tests below compare floating-point results, so they need a tolerance. It sits in its own cell because it belongs to the notebook, not to the package you export.
+"""
 
 # %%
 # Kept out of the exported cell above. This is a test-only constant, so shipping it
@@ -438,7 +445,7 @@ $$\begin{bmatrix} -2.0 & 0.0 & 2.0 \end{bmatrix} \xrightarrow{\tanh(x)} \begin{b
   <img src="tanh_curve.svg" alt="Tanh Zero-Centered S-Curve" width="320px">
 </div>
 
-**Why Tanh matters**: Because Sigmoid outputs are strictly positive ($> 0$), downstream gradients all inherit the same sign, causing systematic zig-zagging in weight space. Tanh outputs have zero mean on symmetric inputs, preserving gradient balance across intermediate layers.
+**Why Tanh matters**: Sigmoid outputs are never negative. For one training example, the gradients of all the weights feeding a given downstream unit therefore share a sign, which can make the updates zig-zag. Tanh outputs are centered on zero for symmetric inputs, so those gradients can differ in sign.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "tanh-impl", "solution": true}
@@ -672,10 +679,12 @@ def test_unit_gelu():
     # Test smoothness property (no sharp corners like ReLU)
     x = Tensor([-0.001, 0.0, 0.001])
     result = gelu.forward(x)
-    # Values should be close to each other (smooth)
-    diff1 = abs(result.data[1] - result.data[0])
-    diff2 = abs(result.data[2] - result.data[1])
-    assert diff1 < 0.01 and diff2 < 0.01, "GELU should be smooth around zero"
+    # A corner has two different slopes on its two sides (ReLU: 0 and 1).
+    # GELU passes through zero with slope 0.5 on both.
+    slope_left = (result.data[1] - result.data[0]) / 0.001
+    slope_right = (result.data[2] - result.data[1]) / 0.001
+    assert abs(slope_left - 0.5) < 0.01 and abs(slope_right - 0.5) < 0.01, \
+        f"GELU should have slope 0.5 on both sides of zero, got {slope_left} and {slope_right}"
 
     print("✅ GELU works correctly!")
 
@@ -1221,8 +1230,8 @@ r"""
 Congratulations! You've built the intelligence engine of neural networks!
 
 ### Key Accomplishments
-- **Built 5 core activation functions** with distinct behaviors and use cases
-- **Implemented forward passes** for Sigmoid, ReLU, Tanh, GELU, and Softmax
+- **Implemented forward passes** for Sigmoid, ReLU, and Softmax
+- **Worked with 5 core activation functions**, including the supplied Tanh and GELU, with distinct behaviors and use cases
 - **Discovered computational cost differences** between activations (ReLU fastest)
 - **Handled numerical stability** with max subtraction techniques
 - **All tests pass** (validated by `test_module()`)

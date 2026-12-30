@@ -34,7 +34,7 @@ Welcome to Module 13! You're about to synthesize everything you've built across 
 | **Modules 01–08** | Foundation & Training | `Tensor`, `Function`, `Linear`, `GELU`, `SGD`, `Adam`, `Trainer` | Completed |
 | **Modules 09–12** | Representations & Attention | `Conv2d`, `BPETokenizer`, `EmbeddingLayer`, `MultiHeadAttention` | Completed |
 | **Module 13** | **Transformer Stack & Generation** | `LayerNorm`, `MLP`, `TransformerBlock`, `sample_next_token`, `generate` | **Active Subsystem** |
-| **Modules 14–20** | Systems & Acceleration | `Profiler`, `INT8Linear`, `KVCache`, `TinyGPT` | Downstream Consumers |
+| **Modules 14–20** | Systems & Acceleration | `Profiler`, `QuantizedLinear`, `KVCache`, `TinyGPT` | Downstream Consumers |
 
 ## 🎯 Learning Objectives
 By the end of this module, you will:
@@ -1065,7 +1065,7 @@ Two notes on that table. The $4\times$ expansion this module builds is an empiri
 
 # %% [markdown]
 r"""
-### 🎲 Autoregressive Generation & Token Sampling
+### Autoregressive Generation & Token Sampling
 
 Language models generate text by iteratively predicting the probability distribution of the next token, sampling a token, and appending it to the sequence context.
 
@@ -1167,7 +1167,7 @@ if __name__ == "__main__":
 
 # %% [markdown]
 r"""
-### 🔤 Autoregressive Generation Loop
+### Autoregressive Generation Loop
 
 The `generate()` function drives any causal language model token-by-token.
 """
@@ -1251,22 +1251,29 @@ def test_unit_generate():
 
         def forward(self, tokens, start_pos=0):
             batch_size, seq_len = tokens.shape
-            # Predict token 7 deterministically at every position
-            logits = np.zeros((batch_size, seq_len, self.vocab_size), dtype=np.float32)
-            logits[:, :, 7] = 10.0
-            return Tensor(logits)
+            # After token t, predict t + 1. Each position gives a different answer,
+            # so the loop must read the LAST one and feed its own output back in.
+            next_ids = (tokens.data.astype(int) + 1) % self.vocab_size
+            return Tensor(10.0 * np.eye(self.vocab_size, dtype=np.float32)[next_ids])
 
     model = MockSequenceModel(vocab_size=10)
     prompt = Tensor([[1, 2, 3]])
     generated = generate(model, prompt, max_new_tokens=4, temperature=0.0)
 
     assert generated.shape == (1, 7), f"Expected shape (1, 7), got {generated.shape}"
-    np.testing.assert_array_equal(generated.data[0], [1, 2, 3, 7, 7, 7, 7])
+    np.testing.assert_array_equal(generated.data[0], [1, 2, 3, 4, 5, 6, 7])
 
     print("✅ Autoregressive generation works correctly!")
 
 if __name__ == "__main__":
     test_unit_generate()
+
+# %% [markdown]
+r"""
+### Convenience Import: The Full Models
+
+`GPT` and `TinyGPT` live in `tinytorch.models.transformer`. This cell makes them importable from this module's package as well. There is nothing to implement.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "export-models", "solution": false}
 #| export
@@ -1304,15 +1311,14 @@ Complete Workflow Visualization:
    [[0.1, 0.05, 0.8, ...], [...]]       # Logits over vocab
 
 3. Generation:
-   Model predicts next token: "!" (token 0)
-   New sequence: "hello world!"
+   Model samples the next character, say "s"
+   New sequence: "hello worlds"
 ```
 
 This integration demo will show:
 - **Character-level tokenization** for simplicity
 - **Forward pass** through all components
 - **Autoregressive generation** in action
-- **Temperature effects** on creativity
 """
 
 # %% nbgrader={"grade": false, "grade_id": "integration-demo", "solution": false}
@@ -1482,6 +1488,13 @@ def analyze_parameter_scaling():
 
 if __name__ == "__main__":
     analyze_parameter_scaling()
+
+# %% [markdown]
+r"""
+### Attention Memory: The Cost of Context
+
+Parameters are fixed once the model is built. Attention matrices are not: every layer allocates one per head, and their size follows the square of the sequence length. The next cell tabulates that for a batch of four.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "analyze-attention-memory", "solution": false}
 def analyze_attention_memory():
@@ -1678,7 +1691,7 @@ Generating $1{,}000$ tokens from an initial prompt requires evaluating over $\ma
 Because causal masking prohibits future tokens from affecting past tokens, the keys and values computed for tokens $0$ through $t-2$ **never change**. Recomputing $K$ and $V$ projections for historical tokens in every iteration is entirely redundant work.
 
 **3. The Memory Bandwidth Bottleneck & KV Cache**:
-During generation with batch size $B=1$, the model operates in a strictly **memory-bandwidth-bound** regime (arithmetic intensity $\approx 1\text{ FLOP/byte}$). In every single token step, all $29.7\text{M}$ weights must be transferred from GPU memory (HBM) to on-chip SRAM.
+The uncached loop reuses each weight across the whole prefix, but most of that arithmetic repeats earlier work. Once a cache removes the repetition, a step with batch size $B=1$ processes a single token. All $29.7\text{M}$ weights are still read from memory, now for about one multiply-add each (arithmetic intensity $\approx 1\text{ FLOP/byte}$ at 16-bit precision), so **memory bandwidth** becomes the limit.
 - **The KV Cache Solution** (Module 18): By storing past key and value vectors in a pre-allocated tensor buffer, each new token step only requires projecting the single newest token:
   $$Q_{\text{new}} = x_{\text{new}} W_Q, \quad K_{\text{new}} = x_{\text{new}} W_K, \quad V_{\text{new}} = x_{\text{new}} W_V$$
   The newest key and value are appended to the cache, cutting per-token generation cost from $\mathcal{O}(t)$ projections to $\mathcal{O}(1)$ projections plus a linear attention gather.

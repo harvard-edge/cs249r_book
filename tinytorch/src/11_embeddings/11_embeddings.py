@@ -103,9 +103,17 @@ from typing import List, Optional, Tuple
 # Import from previous modules - following dependency chain
 from tinytorch.core.tensor import Tensor
 
-# Module 06: Function base class and autograd, so embedding lookups record their backward pass
+# Function is Module 01's base class; importing Module 06 makes every operation,
+# including the embedding lookup below, record its backward pass
 from tinytorch.core.tensor import Function
 import tinytorch.core.autograd  # completes every operation with its backward half
+
+# %% [markdown]
+r"""
+### Setup: Random Numbers and Analysis Constants
+
+The first cell below creates one seeded generator, so your embedding tables start from the same values every run.
+"""
 
 # %%
 #| exporti
@@ -113,6 +121,11 @@ import tinytorch.core.autograd  # completes every operation with its backward ha
 # Shared generator for weight initialization. Marked exporti so it travels with
 # the package without appearing in tinytorch.core.embeddings.__all__.
 rng = np.random.default_rng(7)
+
+# %% [markdown]
+r"""
+The second holds two constants for the memory analyses. They stay in the notebook and are not exported.
+"""
 
 # %%
 # Constants for the memory analyses further down. These are analysis-only, so they
@@ -857,6 +870,15 @@ def test_unit_positional_encoding():
     assert np.allclose(out_step.data, x_step.data + P[np.newaxis, 7:10, :], atol=1e-6), \
         "With start_pos=7 the output should add position rows 7, 8, 9"
 
+    # Test 6: The learned table must stay in the graph, or it never trains. Each
+    # row used gets one unit of gradient per batch element; the rest get none.
+    table = pos_enc.position_embeddings
+    table.requires_grad = True
+    pos_enc.forward(Tensor(np.zeros((2, 10, 64)))).sum().backward()
+    assert table.grad is not None, "Position embeddings received no gradient (is the graph cut?)"
+    assert np.allclose(table.grad[:10], 2.0), "Used rows should collect gradient from both batch elements"
+    assert np.allclose(table.grad[10:], 0.0), "Unused rows should have zero gradient"
+
     print("✅ Positional encoding works correctly!")
 
 if __name__ == "__main__":
@@ -905,8 +927,8 @@ The table is constructed via a 4-step vectorized tensor broadcast:
 | Step | Operation | Formula | Shape Contract |
 | :--- | :--- | :--- | :--- |
 | **1. Temporal Coordinates** | Linear position column | $\mathbf{pos} = [0, 1, \dots, \text{max\_len}-1]^\top$ | $(\text{max\_len}, 1)$ |
-| **2. Log-Space Frequencies** | Exponential frequency decay | $\boldsymbol{\omega}_i = \exp\left(-\frac{2i}{d} \ln 10000\right)$ | $(1, d_{\text{embed}}/2)$ |
-| **3. Outer Product Phase** | Broadcasting phase angles | $\mathbf{\Theta} = \mathbf{pos} \odot \boldsymbol{\omega}$ | $(\text{max\_len}, d_{\text{embed}}/2)$ |
+| **2. Log-Space Frequencies** | Exponential frequency decay | $\boldsymbol{\omega}_i = \exp\left(-\frac{2i}{d} \ln 10000\right)$ | $(\lceil d_{\text{embed}}/2 \rceil,)$ |
+| **3. Outer Product Phase** | Broadcasting phase angles | $\mathbf{\Theta} = \mathbf{pos} \odot \boldsymbol{\omega}$ | $(\text{max\_len}, \lceil d_{\text{embed}}/2 \rceil)$ |
 | **4. Column Interleaving** | Even/Odd trigonometric assignment | $PE_{:, 2i} = \sin(\mathbf{\Theta}), \, PE_{:, 2i+1} = \cos(\mathbf{\Theta})$ | $(\text{max\_len}, d_{\text{embed}})$ |
 """
 
@@ -952,7 +974,7 @@ def _compute_sinusoidal_table(max_len: int, embed_dim: int) -> np.ndarray:
     div_term = np.exp(
         np.arange(0, embed_dim, 2, dtype=np.float32) *
         -(math.log(10000.0) / embed_dim)
-    )  # (embed_dim//2,)
+    )  # (ceil(embed_dim / 2),)
 
     # Initialize the positional encoding matrix
     pe = np.zeros((max_len, embed_dim), dtype=np.float32)
@@ -1464,6 +1486,9 @@ def test_unit_complete_embedding_system():
     output_learned = embed_learned.forward(tokens)
 
     assert output_learned.shape == (2, 3, 64), f"Expected shape (2, 3, 64), got {output_learned.shape}"
+    rows = embed_learned.pos_encoding.position_embeddings.data[:3]
+    expected = embed_learned.token_embedding.forward(tokens).data + rows
+    assert np.allclose(output_learned.data, expected, atol=1e-6), "Output should be token rows plus position rows"
 
     # Test 2: Sinusoidal positional encoding
     embed_sin = EmbeddingLayer(
@@ -1474,6 +1499,8 @@ def test_unit_complete_embedding_system():
 
     output_sin = embed_sin.forward(tokens)
     assert output_sin.shape == (2, 3, 64), "Sinusoidal embedding should have same shape"
+    expected = embed_sin.token_embedding.forward(tokens).data + create_sinusoidal_embeddings(3, 64).data
+    assert np.allclose(output_sin.data, expected, atol=1e-6), "Output should be token rows plus the sinusoidal table"
 
     # Test 3: No positional encoding
     embed_none = EmbeddingLayer(
@@ -1597,6 +1624,13 @@ def analyze_embedding_memory_scaling():
 if __name__ == "__main__":
     analyze_embedding_memory_scaling()
 
+# %% [markdown]
+r"""
+### Lookup Speed: Vocabulary Size against Batch Size
+
+An embedding lookup does no arithmetic. It only moves rows. The next cell times it across three vocabulary sizes and four batch sizes. Predict first: which of the two should change the throughput, and why?
+"""
+
 # %%
 def analyze_embedding_performance():
     """📊 Compare embedding lookup performance across different configurations."""
@@ -1646,8 +1680,8 @@ def analyze_embedding_performance():
     print("\n💡 Performance Insights:")
     print("• Address arithmetic is O(1) per token, but the memory hierarchy is not.")
     print("  A 1,000 x 512 table is 2 MB and stays in cache; a 100,000 x 512 table is 205 MB")
-    print("  and does not, which is why the largest vocabulary loses throughput at big batches.")
-    print("• Throughput does not climb with batch size here. It is flat or falling, because the")
+    print("  and does not, so expect the largest vocabulary to lose throughput at big batches.")
+    print("• Do not expect throughput to climb with batch size. It should stay flat or fall, because the")
     print("  gather moves one row per token however the tokens are grouped; there is no")
     print("  per-element arithmetic for a wider batch to amortize.")
     print("• This sweep holds embed_dim fixed at 512, so it varies table size and batch, not")
@@ -1657,6 +1691,13 @@ def analyze_embedding_performance():
 
 if __name__ == "__main__":
     analyze_embedding_performance()
+
+# %% [markdown]
+r"""
+### Learned or Sinusoidal: What Each Encoding Costs
+
+Both encodings add one row per position, and both tables take the same space. They differ in what trains and in what happens past the longest sequence they were built for. The next cell checks both.
+"""
 
 # %%
 def analyze_positional_encoding_strategies():
@@ -1788,7 +1829,7 @@ def test_module():
     # Simulate tokenized sentences
     sentences = [
         [1, 15, 42, 7, 99],        # "the cat sat on mat"
-        [23, 7, 15, 88],           # "dog chased the ball"
+        [23, 56, 1, 88],           # "dog chased the ball"
         [1, 67, 15, 42, 7, 99, 34] # "the big cat sat on mat here"
     ]
 
@@ -1911,7 +1952,7 @@ $$\text{Data Transferred} = 4{,}096 \times 512 \times 4\text{ B} = 8{,}388{,}608
 - Time complexity of single-token lookup: $\mathcal{O}(1)$ pointer indexing + $\mathcal{O}(d_{\text{embed}})$ contiguous memory copy.
 - Why vocabulary size $V$ does not affect individual lookup time: Hardware locates table rows via base-pointer offset calculation:
   $$\text{Address}(t) = \text{base\_pointer} + t \cdot d_{\text{embed}} \cdot \text{sizeof(float)}$$
-  That arithmetic costs the same whether $V$ is $100$ or $100{,}000$. The cache hierarchy is not so indifferent, which is why the 📊 sweep above shows the $100\text{K}$ table losing throughput once it no longer fits in cache.
+  That arithmetic costs the same whether $V$ is $100$ or $100{,}000$. The cache hierarchy is not so indifferent, which is why the $100\text{K}$ table can lose throughput in the 📊 sweep above once it no longer fits in cache. Check whether it did on your machine.
 
 **3. The Arithmetic Intensity Bottleneck**:
 $$\text{Arithmetic Intensity} = \frac{\text{FLOPs}}{\text{Bytes Transferred}} = \frac{0\text{ FLOPs}}{8.39\text{ MB}} = \mathbf{0\text{ FLOPs/byte}}$$

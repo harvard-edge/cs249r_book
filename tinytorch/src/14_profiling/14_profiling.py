@@ -1042,7 +1042,7 @@ r"""
 This test validates the helper that converts raw FLOPs and latency into throughput metrics.
 
 **What we're testing**: GFLOP/s, memory bandwidth, and computational efficiency calculations
-**Why it matters**: These derived metrics determine whether a workload is memory-bound or compute-bound
+**Why it matters**: These rates let you compare workloads of different sizes; naming the real bottleneck needs a hardware measurement
 **Expected**: Correct throughput calculations from known FLOP counts and latencies
 """
 
@@ -1322,7 +1322,8 @@ class Profiler:
 
         HINTS:
         - One instance can profile several models, so keep the record on the instance
-        - Reuse one Profiler across a comparison and .measurements holds every report
+        - Reuse one Profiler across a comparison and .measurements keeps the latest report
+          for each model class
         """
         ### BEGIN SOLUTION role="scaffold"
         self.measurements = {}
@@ -1709,8 +1710,7 @@ class Profiler:
 
         # count_flops is per sample; measure_latency times the whole batch. Dividing
         # one by the other without this factor understates throughput by the batch
-        # size, which is why every GFLOP/s and bottleneck label used to look
-        # memory-bound no matter what the model did.
+        # size and makes every model look memory-bound.
         batch_size = input_tensor.shape[0] if len(input_tensor.shape) > 1 else 1
         batch_flops = flops * batch_size
 
@@ -1828,7 +1828,7 @@ def quick_profile(model, input_tensor, profiler=None):
     profile = profiler.profile_forward_pass(model, input_tensor)
 
     # Display formatted results
-    print("🧪 Quick Profile Results:")
+    print("📊 Quick Profile Results:")
     print(f"   Parameters: {profile['parameters']:,}")
     print(f"   FLOPs: {profile['flops']:,}")
     print(f"   Latency: {profile['latency_ms']:.2f} ms")
@@ -1837,6 +1837,13 @@ def quick_profile(model, input_tensor, profiler=None):
     print(f"   Efficiency: {profile['computational_efficiency']*100:.1f}%")
 
     return profile
+
+# %% [markdown]
+r"""
+### Weight Distribution: How Many Weights Are Nearly Zero?
+
+A second supplied helper looks at the values of the weights and not at their count. It reports percentiles of the absolute values and the share below a few thresholds. Module 16 will use the same question to decide which weights to remove.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "helper_weight_distribution", "solution": false}
 #| export
@@ -1903,7 +1910,7 @@ This test validates our helper utilities work correctly and provide useful outpu
 
 **What we're testing**: Quick profiling and weight distribution analysis
 **Why it matters**: These utilities are used daily in production ML workflows
-**Expected**: Correct profiles with formatted output
+**Expected**: A complete profile, and statistics that match the weights
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-helper-functions", "locked": true, "points": 5}
@@ -1935,6 +1942,9 @@ def test_unit_helper_functions():
     assert 'mean' in stats, "Should compute mean"
     assert 'std' in stats, "Should compute standard deviation"
     assert stats['total_weights'] == 50, f"Expected 50 weights, got {stats['total_weights']}"
+    magnitudes = np.abs(model.weight.data)
+    assert np.isclose(stats['mean'], magnitudes.mean()) and np.isclose(stats['std'], magnitudes.std())
+    assert np.isclose(stats['percentile_50'], np.median(magnitudes)), "percentile_50 should be the median magnitude"
     print(f"✅ Weight distribution analysis: {stats['total_weights']} weights analyzed")
 
     # Test 3: Weight distribution with no weights
@@ -2297,7 +2307,7 @@ r"""
 
 This test validates our latency measurement provides consistent and reasonable results.
 
-**What we're testing**: Timing accuracy and statistical robustness
+**What we're testing**: Milliseconds, warmup exclusion, and the median, on a model whose delays we control
 **Why it matters**: Latency determines real-world deployment feasibility
 **Expected**: Consistent timing measurements with proper statistical handling
 """
@@ -2314,9 +2324,23 @@ def test_unit_latency_measurement():
     test_input = Tensor(rng.standard_normal((4, 8)))
     latency = profiler.measure_latency(test_model, test_input, warmup=2, iterations=5)
 
-    assert latency >= 0, f"Latency should be non-negative, got {latency}"
+    assert latency > 0, f"Latency should be positive, got {latency}"
     assert latency < 1000, f"Latency seems too high for simple operation: {latency} ms"
     print(f"✅ Basic latency: {latency:.3f} ms")
+
+    # A model with known delays: a slow first call (warmup) and one slow outlier.
+    class SleepyModel:
+        delays = [0.060, 0.004, 0.004, 0.060, 0.004, 0.004]  # seconds
+        calls = 0
+        def forward(self, x):
+            time.sleep(self.delays[self.calls])
+            self.calls += 1
+            return x
+
+    sleepy = SleepyModel()
+    known = profiler.measure_latency(sleepy, test_input, warmup=1, iterations=5)
+    assert sleepy.calls == 6, f"1 warmup + 5 timed runs should call the model 6 times, got {sleepy.calls}"
+    assert 4 <= known < 14, f"The median should be about 4 ms (the mean is above 15), got {known:.1f} ms"
 
     # Test 2: Measurement consistency
     latencies = []
@@ -2383,7 +2407,7 @@ $$\text{Memory}_{\text{training}} = M_{\text{params}} + M_{\text{activations}} +
 
 | Training Phase | Resident Memory Pools | Analytical Formula (FP32) | Example Footprint ($125\text{M}$ GPT) |
 | :--- | :--- | :--- | :--- |
-| **Forward Pass** | Model Weights ($W$) + Saved Activations ($A$) | $P \times 4\text{ B} + B \cdot S \cdot d \cdot c_{\text{act}} \times 4\text{ B}$ | $500\text{ MB} + 200\text{ MB} = 700\text{ MB}$ |
+| **Forward Pass** | Model Weights ($W$) + Saved Activations ($A$) | $P \times 4\text{ B} + B \cdot S \cdot d \cdot L \cdot c_{\text{act}} \times 4\text{ B}$ | $500\text{ MB} + 200\text{ MB} = 700\text{ MB}$ |
 | **Backward Pass** | Weights ($W$) + Activations ($A$) + Gradients ($\nabla_W L$) | $P \times 4\text{ B} + A + P \times 4\text{ B}$ | $500\text{ MB} + 200\text{ MB} + 500\text{ MB} = 1,200\text{ MB}$ |
 | **Adam Optimizer Step** | Weights ($W$) + Gradients ($\nabla_W L$) + First & Second Moments ($m, v$) | $P \times 4\text{ B} + P \times 4\text{ B} + 2 \times P \times 4\text{ B}$ | $500\text{ MB} + 500\text{ MB} + 1,000\text{ MB} = 2,000\text{ MB}$ |
 | **Peak Resident Footprint**| All concurrent buffers before gradient zeroing | $16P + A$, with $P$ the parameter count | **$2,200\text{ MB}$ ($4.4\times$ model weight size)** |
@@ -2425,7 +2449,12 @@ def test_unit_advanced_profiling():
     assert forward_profile['parameters'] >= 0
     assert forward_profile['flops'] >= 0
     assert forward_profile['latency_ms'] >= 0
-    assert forward_profile['gflops_per_second'] >= 0
+
+    # FLOPs are counted per sample but the clock covers all 4 samples
+    assert forward_profile['batch_flops'] == 4 * forward_profile['flops'], "batch_flops should cover the batch"
+    expected_rate = forward_profile['batch_flops'] / 1e9 / (forward_profile['latency_ms'] / 1000)
+    assert np.isclose(forward_profile['gflops_per_second'], expected_rate, rtol=1e-3), \
+        "Throughput should be batch FLOPs divided by batch time"
 
     print(f"✅ Forward profiling: {forward_profile['gflops_per_second']:.2f} GFLOP/s")
 
@@ -2865,10 +2894,10 @@ def test_module():
 
     # Verify profile contains optimization insights
     assert 'bottleneck' in large_profile, "Profile should identify bottlenecks"
-    assert 'memory_bandwidth_mbs' in large_profile, "Profile should measure memory bandwidth"
+    assert 'memory_bandwidth_mbs' in large_profile, "Profile should include the footprint/time proxy"
 
     print(f"   Large model analysis: {large_profile['bottleneck']} bottleneck")
-    print(f"   Memory bandwidth: {large_profile['memory_bandwidth_mbs']:.1f} MB/s")
+    print(f"   Footprint / time: {large_profile['memory_bandwidth_mbs']:.1f} MB/s")
 
     print("✅ Production profiling scenario works!")
 
@@ -2965,7 +2994,7 @@ In Automatic Mixed Precision (AMP):
 
 #### 1. Computational Efficiency:
 $$\eta = \frac{P_{\text{achieved}}}{P_{\text{peak}}} = \frac{10\text{ GFLOP/s}}{100\text{ GFLOP/s}} = 10.0\%$$
-The hardware compute units are active for only 10% of total elapsed execution time; the system is severely bottlenecked.
+The kernel does arithmetic at a tenth of the peak rate. That is a ratio of rates, not a share of the time the units were busy, and it does not yet say what is holding the kernel back.
 
 #### 2. Root Cause Diagnosis:
 Because doubling batch size does **not** improve arithmetic throughput, the workload is **not** simply under-batched, and it is not short of parallel work to fill the device. Note what this does not rule out. Its arithmetic intensity may still be far below the ridge point, and step 2 below raises it; batching is only one of the ways to do that, and doubling the batch did not help here. Two mechanisms could explain the unchanged throughput:
@@ -2973,7 +3002,7 @@ Because doubling batch size does **not** improve arithmetic throughput, the work
 - **Interpreter Overhead**: Interpreter overhead paid once per output element, as in TinyTorch's Python matmul loop, also holds GFLOP/s constant as the batch grows. A fixed overhead per call does not fit, because a larger batch would spread it over more work and GFLOP/s would rise.
 
 #### 3. Profiling-Guided Optimization Strategy:
-1. **Refuse to write micro-kernel GEMM optimizations**: Optimizing matrix multiply algorithms will yield zero speedup because the ALU is already idle waiting on data.
+1. **Find out which mechanism it is**: Measure the achieved memory bandwidth. If it is far below peak, suspect the interpreter and move the loop into compiled code. The next two steps apply only if bandwidth is saturated, in which case a faster multiply kernel would change nothing.
 2. **Apply Quantization**: Convert FP32 weights to INT8. Cutting data bus transfers by $4\times$ at unchanged FLOPs multiplies arithmetic intensity by $4\times$, which in a bandwidth-saturated regime is an immediate theoretical $4\times$ throughput improvement. Batching raises $I$ by adding work; quantization raises it by removing bytes, and only the second one is still available here.
 3. **Fuse Pointwise Kernels**: Combine adjacent operations (e.g. Bias + GELU + LayerNorm) to execute in on-chip SRAM registers, eliminating redundant intermediate VRAM write/read round-trips.
 

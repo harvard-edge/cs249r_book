@@ -159,7 +159,7 @@ $$\text{"hello"} \quad \xrightarrow{\text{encode}} \quad [3, 2, 4, 4, 5] \quad \
 | **Attention Matrix ($T \times T$)** | $25\text{M}$ entries per head | $\approx 1.7\text{M}$ entries per head | $1\text{M}$ entries per head |
 | **Relative Attention Compute** | **$25.0\times$ baseline** | **$1.7\times$ baseline** | **$1.0\times$ (fastest attention)** |
 
-BPE achieves the sweet spot: by spending a modest memory budget on a subword vocabulary, it shrinks sequence length by $\approx 3.8\times$, slashing quadratic attention compute while retaining universal coverage.
+BPE achieves the sweet spot: by spending a modest memory budget on a subword vocabulary, it shrinks sequence length by $\approx 3.8\times$, slashing quadratic attention compute while still spelling many unseen words from known pieces.
 """
 
 # %% [markdown]
@@ -837,7 +837,7 @@ The complete `BPETokenizer` composes these primitives into an end-to-end tokeniz
 
 | Pipeline Stage | Method | Systems Operation | Algorithmic Role |
 | :--- | :--- | :--- | :--- |
-| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $\lvert\mathcal{V}\rvert = V_{\text{target}}$ |
+| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $\lvert\mathcal{V}\rvert$ reaches $V_{\text{target}}$ or no pairs remain |
 | **Encoding** | `encode(text)` | Sequential merge replay | Decomposes text to characters, then applies merges in exact learned order |
 | **Decoding** | `decode(tokens)` | Array lookup & join | Maps integer IDs to subword strings, resolving space boundaries |
 
@@ -1105,8 +1105,9 @@ class BPETokenizer(Tokenizer):
         4. Convert to token IDs
 
         EXAMPLE:
-        >>> tokenizer.encode("hello world")
-        [12, 45, 78]  # Token IDs after BPE merging
+        >>> tokenizer.train(["hello", "hello", "help"])  # built with vocab_size=20
+        >>> tokenizer.encode("hello help")
+        [14, 15]  # Each word was merged into a single token
 
         HINTS:
         - Use text.split() for simple word splitting
@@ -1151,8 +1152,8 @@ class BPETokenizer(Tokenizer):
         3. Clean up word boundaries and markers
 
         EXAMPLE:
-        >>> tokenizer.decode([12, 45, 78])
-        "hello world"  # Reconstructed text
+        >>> tokenizer.decode([14, 15])  # the IDs from encode's example
+        'hello help'
 
         HINTS:
         - Use id_to_token dictionary with Tokenizer.TOK_UNKNOWN as default
@@ -1231,6 +1232,7 @@ def test_unit_bpe_tokenizer():
         tokens = tokenizer.encode(word)
         decoded = tokenizer.decode(tokens)
         assert decoded == word, "Known words must round-trip exactly"
+    assert len(tokenizer.encode("hello")) < len("hello"), "Merges should shorten a word seen in training"
 
     print("✅ BPE tokenizer works correctly!")
 
@@ -1264,7 +1266,7 @@ $$\mathbf{x} = \text{"tokenization"} \implies [\text{'t'}, \text{'o'}, \text{'k'
 | Principle | Algorithmic Mechanism | Systems Benefit |
 | :--- | :--- | :--- |
 | **Data-Driven Vocabulary** | Extracted from empirical co-occurrence statistics | No hand-crafted phonetic or grammatical rules required |
-| **Subword Decomposition** | Unseen compounds split into familiar morphemes | Eliminates catastrophic `<UNK>` information loss |
+| **Subword Decomposition** | Unseen compounds split into familiar morphemes | Avoids `<UNK>` whenever every character of the word appeared in training |
 | **Sequence Compression** | Common words collapse into $1$ token | Reduces downstream self-attention memory footprint by up to $(6)^2 = 36\times$ |
 | **Prefix & Suffix Discovery** | Naturally isolates common affixes (`un-`, `-ing`, `-tion`) | Shares semantic representations across inflected word forms |
 """
@@ -1449,6 +1451,11 @@ def test_unit_tokenization_utils():
     tokenized = tokenize_dataset(texts, char_tokenizer, max_length=10)
     assert len(tokenized) == len(texts)
     assert all(len(seq) <= 10 for seq in tokenized)
+
+    # A limit shorter than the text must cut it, keeping the front
+    truncated = tokenize_dataset(texts, char_tokenizer, max_length=3)
+    assert truncated == [char_tokenizer.encode(text)[:3] for text in texts], \
+        f"max_length=3 should keep the first 3 tokens of each text, got {truncated}"
 
     # Test analysis
     stats = analyze_tokenization(texts, char_tokenizer)
@@ -1859,7 +1866,7 @@ $$\text{Embedding Memory} = V \times D \times 4\text{ bytes} \quad (\texttt{floa
 ---
 
 ### Question 2: Sequence Length Compression & Quadratic Attention Scaling
-**Question**: The phrase `"machine learning"` is 16 raw characters. Your `CharTokenizer` yields $T_{\text{char}} = 16$ tokens; a trained BPE tokenizer yields 3 (`["machine", " learn", "ing"]`). Compression is linear, but what it buys downstream is not.
+**Question**: The phrase `"machine learning"` is 16 raw characters. Your `CharTokenizer` yields $T_{\text{char}} = 16$ tokens; a trained BPE tokenizer might yield 3 (`["machine ", "learn", "ing "]`, with the word-end space your tokenizer uses). Compression is linear, but what it buys downstream is not.
 
 **Real-world context**: Transformer self-attention compute scales quadratically with sequence length,
 

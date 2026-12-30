@@ -35,7 +35,7 @@ $$\underbrace{\text{Layers}}_{\text{predictions } \mathbf{\hat{y}}} \longrightar
 By the end of this module, you will:
 1. Implement MSELoss for regression problems
 2. Implement CrossEntropyLoss for classification problems
-3. Implement BinaryCrossEntropyLoss for binary classification
+3. Read and apply the supplied BinaryCrossEntropyLoss for binary classification
 4. Understand numerical stability in loss computation
 5. Test all loss functions with realistic examples
 
@@ -298,9 +298,16 @@ def test_unit_log_softmax():
     row_sums = np.sum(softmax_result, axis=-1)
     assert np.allclose(row_sums, 1.0, atol=1e-6), f"Softmax doesn't sum to 1: {row_sums}"
 
-    # Test numerical stability with large values
+    # Summing to 1 is not enough: a uniform answer does that too. Pin the values.
+    exp_x = np.exp(x.data)
+    expected = np.log(exp_x / exp_x.sum(axis=-1, keepdims=True))
+    assert np.allclose(result.data, expected, atol=1e-6), f"Expected {expected}, got {result.data}"
+
+    # Test numerical stability with large values. Adding 99 to every logit must
+    # not change the answer.
     large_x = Tensor([[100.0, 101.0, 102.0]])
     large_result = log_softmax(large_x, dim=-1)
+    assert np.allclose(large_result.data[0], result.data[0], atol=1e-5), "A shared offset should cancel"
     assert not np.any(np.isnan(large_result.data)), "NaN values in result with large inputs"
     assert not np.any(np.isinf(large_result.data)), "Inf values in result with large inputs"
 
@@ -891,7 +898,7 @@ $$\begin{array}{ccc}
 \mathbf{\text{MSELoss}} & \mathbf{\text{Binary (2 Mutually Exclusive Classes)}} & \mathbf{\text{Multi-Class (} C \ge 3 \text{ Classes)}} \\
 (\text{Linear Output } \hat{y} \in \mathbb{R}) & \downarrow & \downarrow \\
 & \mathbf{\text{BinaryCrossEntropyLoss}} & \mathbf{\text{CrossEntropyLoss}} \\
-& (\text{Sigmoid Probability } \hat{y} \in [0, 1]) & (\text{Log-Softmax Logits } \mathbf{z} \in \mathbb{R}^C)
+& (\text{Sigmoid Probability } \hat{y} \in [0, 1]) & (\text{Raw Logits } \mathbf{z} \in \mathbb{R}^C)
 \end{array}$$
 
 | Problem Domain | Output Modality | Recommended TinyTorch Loss | Example Task |
@@ -909,7 +916,7 @@ Each loss function creates different learning pressures on your model:
 | **Small Error ($0.1$)** | $0.010$ | $0.105$ | Moderate gradient push across both paradigms |
 | **Medium Error ($0.5$)** | $0.250$ | $0.693$ | BCE/CE applies nearly $3\times$ higher penalty than MSE |
 | **Large Error ($0.9$)** | $0.810$ | $2.303$ | BCE/CE penalty accelerates logarithmically toward asymptote |
-| **Extreme Outlier ($1.0^-$)** | $1.000$ | $15.942$ (clamped, float32) | Cross-entropy generates an emergency restorative gradient |
+| **Extreme Outlier ($1.0^-$)** | $1.000$ | $15.942$ (BCE, clamped, float32) | BCE stops growing at its clamp; cross-entropy on logits has no clamp and keeps growing |
 
 *MSE scales quadratically (gentle on confident wrong guesses, sensitive to outliers). Both losses grow as the probability assigned to the correct class falls. For cross-entropy, the gradient with respect to the correct class's logit grows in magnitude as that probability falls. TinyTorch clips BCE probabilities, so beyond the clipping limit the loss is constant and its gradient is zero.*
 
@@ -981,6 +988,13 @@ def analyze_loss_behaviors():
     print("   - Cross-Entropy encourages confident correct predictions")
     print("   - Binary Cross-Entropy balances false positives and negatives")
 
+
+# %% [markdown]
+r"""
+### Sensitivity: How Each Loss Reacts to a Growing Error
+
+The first analysis compared losses on fixed examples. This one moves a single prediction away from its target and watches the loss respond. Look for the shape of the growth: MSE rises with the square of the distance, while BCE rises ever faster as the correct class's probability nears zero.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "loss-sensitivity", "solution": false}
 def analyze_loss_sensitivity():
@@ -1119,6 +1133,13 @@ def analyze_numerical_stability():
     print("   Without it: exp(700) would cause overflow in standard softmax")
     print("   With it: These finite float32 logits avoid exponential overflow")
 
+
+# %% [markdown]
+r"""
+### Memory: What the Class Count Costs
+
+A regression loss stores one number per sample. Cross-entropy stores one per class per sample. The next cell estimates both for a 1,000-class problem, counting only the main buffers.
+"""
 
 # %% nbgrader={"grade": false, "grade_id": "analyze-loss-memory", "solution": false}
 def analyze_loss_memory():
@@ -1403,7 +1424,7 @@ Epoch 2: Loss = 1.8
 Epoch 3: Loss = inf
 ```
 
-The model uses CrossEntropyLoss with raw logits reaching values like [150, -80, 200], for a sample whose correct class is class 1.
+The model uses a cross-entropy a teammate wrote by hand: softmax first, then `-np.log`. The raw logits reach values like [150, -80, 200], for a sample whose correct class is class 1.
 
 Why did loss become infinite? What code change fixes this?
 
@@ -1415,18 +1436,18 @@ Why did loss become infinite? What code change fixes this?
 exp(200) = 7.2 × 10^86  # Overflows to infinity in float32
 ```
 
-**The Fix**: Use log_softmax with max subtraction (already implemented in your code!):
+**The Fix**: Use log_softmax with max subtraction, as this module's `CrossEntropyLoss` does:
 ```python
 # ❌ Naive approach (causes overflow)
 softmax = np.exp(logits) / np.sum(np.exp(logits))
 loss = -np.log(softmax[target])
 
-# ✅ Stable approach (your implementation)
+# ✅ Stable approach (this module)
 log_softmax = logits - np.max(logits) - np.log(np.sum(np.exp(logits - np.max(logits))))
 loss = -log_softmax[target]
 ```
 
-**Verification**: Your `log_softmax()` function handles this automatically. Check that you're using it in `CrossEntropyLoss.forward()`.
+**Verification**: Pass the same logits to your `CrossEntropyLoss`. It returns 280, a large loss but a finite one, because it never exponentiates 200.
 
 **Prevention**: Always use log-space computations for probabilities!
 </details>
@@ -1484,7 +1505,7 @@ You're building a cancer detection system:
 
 Using vanilla BinaryCrossEntropyLoss, your model achieves 95% accuracy by always predicting "healthy."
 
-Work from the formula you implemented, $\mathcal{L} = -[y \ln(\hat{y}) + (1 - y)\ln(1 - \hat{y})]$, averaged over a batch of 100 samples:
+Work from the BCE formula in this module, $\mathcal{L} = -[y \ln(\hat{y}) + (1 - y)\ln(1 - \hat{y})]$, averaged over a batch of 100 samples:
 
 1. The always-healthy model predicts the base rate, $\hat{y} = 0.05$, for every sample. Compute its mean loss, and split that mean into the part the 95 negatives contribute and the part the 5 positives contribute.
 2. Insert one coefficient $w$ in front of the $y \ln(\hat{y})$ term. Choose $w$ so the 5 positive samples carry the same total weight as the 95 negatives. What is $w$, and what quantity is it the ratio of?
@@ -1497,7 +1518,7 @@ Work from the formula you implemented, $\mathcal{L} = -[y \ln(\hat{y}) + (1 - y)
 
 **Part 2**: $w \times 5 = 95$, so $w = 19$, the ratio of negative count to positive count. It is class frequency inverted, nothing more.
 
-**Part 3**: Minimize $-[19 \times 0.05 \ln p + 0.95 \ln(1 - p)]$ over the constant $p$. Setting the derivative to zero gives $0.95(1 - p) = 0.95p$, so $p = 0.5$. The degenerate solution is gone: weighting by $19$ moves the best do-nothing prediction from $0.05$ to $0.5$, where it is no longer 95% accurate and no longer looks like success. This is the whole mechanism behind PyTorch's `pos_weight` argument to `BCEWithLogitsLoss`.
+**Part 3**: Minimize $-[19 \times 0.05 \ln p + 0.95 \ln(1 - p)]$ over the constant $p$. Setting the derivative to zero gives $0.95(1 - p) = 0.95p$, so $p = 0.5$. The degenerate solution is gone: weighting by $19$ moves the best do-nothing prediction from $0.05$ to $0.5$, right on the decision threshold. A constant still cannot tell the two classes apart, but predicting "healthy" for everyone is no longer what the loss rewards. This is the whole mechanism behind PyTorch's `pos_weight` argument to `BCEWithLogitsLoss`.
 
 **In code**:
 ```python
@@ -1642,9 +1663,9 @@ Congratulations! You've built the measurement system that enables all machine le
 - **Production patterns**: Hierarchical softmax and sampled softmax for large vocabularies
 
 ### Ready for Next Steps
-Your loss functions turn predictions into a single number to minimize. That
-number is the only signal the optimizer ever sees, so getting it numerically
-right matters more than getting it fast.
+Your loss functions turn predictions into a single number to minimize. Every
+gradient the optimizer will use comes from that number, so getting it
+numerically right matters more than getting it fast.
 
 Export with: `tito module complete 04`
 

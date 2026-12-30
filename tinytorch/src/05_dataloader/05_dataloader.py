@@ -528,11 +528,11 @@ Shuffling randomizes which samples appear in which batches, crucial for stochast
 | Training Mode | Epoch 1 Batch Sequence | Epoch 2 Batch Sequence | Gradient Variance & Bias |
 | :--- | :--- | :--- | :--- |
 | **Sequential** (`shuffle=False`) | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | Each sample stays in the same batch every epoch |
-| **Permuted** (`shuffle=True`) | $[s_2, s_0], [s_3, s_1], [s_5, s_4]$ | $[s_1, s_4], [s_0, s_5], [s_2, s_3]$ | Independent stochastic mini-batches; uniform state coverage |
+| **Permuted** (`shuffle=True`) | $[s_2, s_0], [s_3, s_1], [s_5, s_4]$ | $[s_1, s_4], [s_0, s_5], [s_2, s_3]$ | A new random grouping every epoch; each sample still appears exactly once |
 
 ### DataLoader as a Systems Component
 
-**Memory Management**: DataLoader only holds one batch in memory at a time, not the entire dataset.
+**Memory Management**: DataLoader builds one batch at a time. The dataset decides where the samples live: `TensorDataset` keeps all of them in RAM, while a dataset that reads files keeps them on disk.
 
 **Iteration Interface**: Provides Python iterator protocol so training loops can use `for batch in dataloader:`.
 
@@ -543,7 +543,7 @@ Shuffling randomizes which samples appear in which batches, crucial for stochast
 ### The DataLoader Algorithm
 
 1. **Initialize Permutation**: Allocate index buffer $\pi = [0, 1, \dots, N-1] \in \mathbb{Z}^N$.
-2. **Epoch Shuffle**: If $\text{shuffle}=\text{True}$, shuffle $\pi$ in place with the Fisher-Yates algorithm, which walks the list once and swaps each position with a randomly chosen earlier one. This is what `random.shuffle` does.
+2. **Epoch Shuffle**: If $\text{shuffle}=\text{True}$, shuffle $\pi$ in place with the Fisher-Yates algorithm, which walks the list once and swaps each position with a randomly chosen one that comes no later (it may pick itself). This is what `random.shuffle` does.
 3. **Chunk Windows**: Partition $\pi$ into contiguous slices $\mathcal{B}_k = \{\pi_{k B}, \dots, \pi_{(k+1)B - 1}\}$.
 4. **Collate & Yield**: For each batch chunk $\mathcal{B}_k$:
    - Gather sample records: $\{(\mathbf{x}_i, y_i) \mid i \in \mathcal{B}_k\}$
@@ -727,7 +727,7 @@ r"""
 
 This test validates our DataLoader implementation with batching and shuffling.
 
-**What we're testing**: Batch creation, length calculation, shuffling, data preservation
+**What we're testing**: Batch creation, length calculation, shuffling, and features staying paired with their labels
 **Why it matters**: Core component for feeding data to training loops
 **Expected**: Correct batch sizes, proper shuffling, all data preserved
 """
@@ -767,21 +767,31 @@ def test_unit_dataloader():
     assert np.array_equal(batches[0][0].data[0], [1, 2]), "First sample should be [1,2]"
     assert batches[0][1].data[0] == 0, "First label should be 0"
 
-    # Test shuffling produces different order
+    # Test that shuffling keeps every sample
     loader_shuffle = DataLoader(dataset, batch_size=5, shuffle=True)
     loader_no_shuffle = DataLoader(dataset, batch_size=5, shuffle=False)
 
     batch_shuffle = list(loader_shuffle)[0]
     batch_no_shuffle = list(loader_no_shuffle)[0]
 
-    # Note: This might occasionally fail due to random chance, but very unlikely
-    # We'll just test that both contain all the original data
+    # The order is random, so compare the samples as sets
     shuffle_features = set(tuple(row) for row in batch_shuffle[0].data)
     no_shuffle_features = set(tuple(row) for row in batch_no_shuffle[0].data)
     expected_features = {(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)}
 
     assert shuffle_features == expected_features, "Shuffle should preserve all data"
     assert no_shuffle_features == expected_features, "No shuffle should preserve all data"
+
+    # Shuffling must move each label together with its features. Every label here
+    # is 10x its feature, so a pair that came apart is visible.
+    ids = np.arange(100)
+    paired = TensorDataset(Tensor(ids.reshape(-1, 1)), Tensor(ids * 10))
+    seen = []
+    for xs, ys in DataLoader(paired, batch_size=8, shuffle=True):
+        assert np.array_equal(xs.data[:, 0] * 10, ys.data), "Shuffling separated labels from their features"
+        seen.extend(xs.data[:, 0])
+    assert sorted(seen) == list(ids), "Every sample should appear exactly once per epoch"
+    assert seen != list(ids), "shuffle=True should change the order"
 
     for invalid_size in (0, -1, 1.5, True):
         try:
@@ -1146,7 +1156,7 @@ $$\begin{aligned}
 | :--- | :--- | :--- |
 | **Max Vertical Offset** | $H_{\text{pad}} - H_{\text{target}}$ | $32 + 2(4) - 32 = 8 \implies \text{top} \in \{0, \dots, 8\}$ |
 | **Max Horizontal Offset** | $W_{\text{pad}} - W_{\text{target}}$ | $32 + 2(4) - 32 = 8 \implies \text{left} \in \{0, \dots, 8\}$ |
-| **Target Slices** | $y \in [\text{top}, \text{top} + H_{\text{target}}]$ | Slices exactly $32$ pixels along vertical axis |
+| **Target Slices** | $y \in [\text{top}, \text{top} + H_{\text{target}})$ | Slices exactly $32$ pixels along vertical axis |
 
 This is a pure random sampling operation — no data manipulation, just
 computing two random integers within valid bounds.
@@ -1399,7 +1409,7 @@ This test validates our augmentation implementations.
 
 **What we're testing**: RandomHorizontalFlip, RandomCrop, Compose pipeline
 **Why it matters**: Augmentation is critical for training models that generalize
-**Expected**: Correct shapes and appropriate randomness
+**Expected**: Correct shapes, transforms applied in order, and crops that move
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-augmentation", "locked": true, "points": 0}
@@ -1448,6 +1458,18 @@ def test_unit_augmentation():
     img = rng.standard_normal((3, 32, 32))
     augmented = transforms(img)
     assert augmented.shape == (3, 32, 32), f"Compose output shape wrong: {augmented.shape}"
+
+    # Compose must apply its transforms in order: (3 + 1) * 2, not 3 * 2 + 1
+    in_order = Compose([lambda v: v + 1, lambda v: v * 2])(np.array([3]))
+    assert in_order[0] == 8, f"Compose should apply transforms left to right, got {in_order[0]}"
+
+    # A crop must be a window of the padded image, and the window must move
+    small = np.arange(1, 17).reshape(4, 4)
+    padded = np.pad(small, 2)
+    windows = {padded[t:t + 4, l:l + 4].tobytes() for t in range(5) for l in range(5)}
+    crops = {np.asarray(RandomCrop(4, padding=2)(small)).astype(padded.dtype).tobytes() for _ in range(50)}
+    assert crops <= windows, "Every crop should be a contiguous window of the padded image"
+    assert len(crops) > 1, "Repeated crops should land on different windows"
 
     # Test 4: Transforms work with Tensor
     print("  Testing Tensor compatibility...")
@@ -1698,12 +1720,12 @@ Let's test how our DataLoader integrates with a complete training workflow, simu
 r"""
 ### 🧪 Unit Test: Training Workflow
 
-**What we're testing**: Complete training loop with train/val split
+**What we're testing**: Batches from a train/val split, as a training loop would consume them
 **Why it matters**: DataLoader must work seamlessly in real training pipelines
 **Expected**: All samples processed correctly with proper batch shapes
 """
 
-# %% nbgrader={"grade": false, "grade_id": "integration-test", "solution": false}
+# %% nbgrader={"grade": true, "grade_id": "integration-test", "locked": true, "points": 0}
 def test_unit_training_integration():
     """🧪 Test DataLoader integration with training workflow."""
     print("🧪 Unit Test: Training Workflow...")
@@ -1771,6 +1793,10 @@ def test_unit_training_integration():
     # Validate that all samples were seen
     assert epoch_samples == len(train_dataset), f"Expected {len(train_dataset)}, processed {epoch_samples}"
 
+    # The validation loader never shuffles, so it returns the split unchanged
+    val_seen = np.concatenate([batch[0].data for batch in val_loader])
+    assert np.array_equal(val_seen, val_features.data), "Validation batches should cover the split in order"
+
     print("✅ Training integration works correctly!")
 
 if __name__ == "__main__":
@@ -1830,10 +1856,10 @@ For $50,000$ samples: approximately $36 \times 50,000 \approx 1.8\text{ MB}$ for
 We'll measure three critical metrics:
 
 1. **Throughput**: Samples processed per second
-2. **Memory Usage**: Peak memory during batch loading
-3. **Overhead**: Time spent on data vs computation
+2. **Memory Usage**: The size of the batches the loader hands over
+3. **Overhead**: Time spent collating samples into batches
 
-These measurements will reveal whether our pipeline is CPU-bound (slow data loading) or compute-bound (slow model).
+The loop does no model work, so these numbers describe the loader alone. Set them against the time of one training step to learn which of the two limits you.
 """
 
 # %%
@@ -1937,7 +1963,7 @@ def analyze_memory_usage():
     print("• Sweet spot: Usually 32-128 depending on model size")
 
     # Demonstrate actual memory usage with our tensors
-    print("\n🧪 Actual Tensor Memory Usage:")
+    print("\n📊 Actual Tensor Memory Usage:")
 
     # Create different sized tensors
     tensor_small = Tensor(rng.standard_normal((32, 784)))    # Small batch
@@ -2121,9 +2147,9 @@ Answer these to deepen your understanding of data loading and its systems implic
 - Early batches update weights strongly toward Patient A's patterns
 - This is ordering bias, and in the extreme the last patient's batches overwrite what the first patient's batches taught, a failure mode known as catastrophic forgetting
 
-**Your DataLoader's shuffle prevents this by mixing patients in every batch!**
+**Your DataLoader's shuffle makes this unlikely by mixing patients across batches!**
 
-**Systems insight**: Shuffling isn't just about randomness. It's about ensuring the model sees representative samples in every batch, preventing order-dependent biases.
+**Systems insight**: Shuffling isn't just about randomness. It's about making each batch a random sample of the whole dataset, so the order of the files stops steering the updates.
 
 ---
 

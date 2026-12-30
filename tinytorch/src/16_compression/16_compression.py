@@ -140,7 +140,7 @@ def show_weight_distribution_motivation():
     model = Linear(512, 512)
     param_count = profiler.count_parameters(model)
 
-    print("🧪 Profiling Parameter Distribution (freshly initialized Linear(512, 512)):\n")
+    print("📊 Profiling Parameter Distribution (freshly initialized Linear(512, 512)):\n")
     print(f"   Total parameters: {param_count:,}")
     print(f"   Model memory: {param_count * BYTES_PER_FLOAT32 / MB_TO_BYTES:.1f} MB (FP32)")
 
@@ -317,9 +317,9 @@ If the chosen rank $r$ exceeds $r^*$, the factorized representation contains *mo
 r"""
 ## 🏗️ Implementation: Sparsity Measurement
 
-Sparsity quantifies the proportion of non-contributing (zero-valued) parameters within a network graph:
+Sparsity is the share of zeros among the network's weight matrices $\mathcal{W}$. Biases are left out, because pruning does not touch them and they often start at zero:
 
-$$\text{Sparsity} = \frac{N_{\text{zeros}}}{N_{\text{total}}} = \frac{\sum_{p \in \Theta} \sum_{i} \mathbf{1}(p_i = 0)}{\sum_{p \in \Theta} \text{size}(p)}$$
+$$\text{Sparsity} = \frac{N_{\text{zeros}}}{N_{\text{total}}} = \frac{\sum_{W \in \mathcal{W}} \sum_{i} \mathbf{1}(W_i = 0)}{\sum_{W \in \mathcal{W}} \text{size}(W)}$$
 
 | Matrix State | Active Non-Zero Elements | Memory Footprint (FP32) | Hardware Execution Behavior |
 | :--- | :--- | :--- | :--- |
@@ -404,7 +404,8 @@ def test_unit_measure_sparsity():
     layer1.weight.data[0, 0] = 0  # Zero out specific weight
     layer1.weight.data[1, 1] = 0  # Zero out another weight
     sparse_sparsity = measure_sparsity(model)
-    assert sparse_sparsity > 0, f"Expected >0% sparsity, got {sparse_sparsity}%"
+    # 2 zeros among 4*3 + 3*2 = 18 weights; the 5 biases do not count
+    assert np.isclose(sparse_sparsity, 100 * 2 / 18), f"Expected {100 * 2 / 18:.2f}% sparsity, got {sparse_sparsity}%"
 
     print("✅ measure_sparsity works correctly!")
 
@@ -670,6 +671,7 @@ def structured_prune(model, prune_ratio: float = 0.5):
     # channels are the classes, so zeroing them removes classes, not neurons.
     # A model with a single Linear has nothing else to prune and is pruned as is.
     def collect_linears(layer):
+        """List every Linear layer inside this one, in execution order."""
         # Sequential containers may contain other Sequential containers. Walk
         # their execution order so the terminal classifier is identified once.
         if isinstance(layer, Linear):
@@ -734,6 +736,9 @@ def test_unit_structured_prune():
         [1.3, 0.13, 2.3, 0.08, 3.3, 0.04]   # Pruning removes small channels
     ])
 
+    layer1.bias.data = np.ones(6, dtype=np.float32)
+    head_before = layer2.weight.data.copy()
+
     initial_sparsity = measure_sparsity(model)
     assert initial_sparsity < 1.0, "Model should start with minimal sparsity (<1%)"
 
@@ -746,7 +751,7 @@ def test_unit_structured_prune():
     # Check that some channels are completely zero
     weight = layer1.weight.data
     zero_channels = np.sum(np.all(weight == 0, axis=0))
-    assert zero_channels >= 1, f"Expected at least 1 zero channel, got {zero_channels}"
+    assert zero_channels == 1, f"Expected exactly 1 zero channel, got {zero_channels}"
     assert np.all(weight[:, 5] == 0), "The lowest-norm channel (5) should be the one pruned"
 
     # Check that non-zero channels are completely preserved
@@ -754,6 +759,10 @@ def test_unit_structured_prune():
     for col in range(weight.shape[1]):
         channel = weight[:, col]
         assert np.all(channel == 0) or np.all(channel != 0), "Channels should be fully zero or fully non-zero"
+
+    # The pruned channel's bias goes with it, and the output layer keeps its classes
+    assert np.array_equal(layer1.bias.data, [1, 1, 1, 1, 1, 0]), "Only the pruned channel's bias should be zeroed"
+    assert np.array_equal(layer2.weight.data, head_before), "The last Linear should not be pruned"
 
     print("✅ structured_prune works correctly!")
 
@@ -863,6 +872,8 @@ def low_rank_approximate(
     - Use np.linalg.svd() for decomposition
     - Choose k = int(rank_ratio * min(m, n))
     - Compare k against r* = m*n / (m + n + 1) and raise ValueError above it
+    - For an even square matrix the default 0.5 is just above r*, so it raises;
+      pass a smaller rank_ratio there
     - Return copies of U[:,:k], S[:k], Vt[:k,:] for reconstruction
     - Copies free the full SVD buffers after this function returns
     """
@@ -931,8 +942,8 @@ def test_unit_low_rank_approximate():
 
     # Check parameter reduction
     compressed_params = U.size + S.size + Vt.size
-    compression_ratio = compressed_params / original_params
-    assert compression_ratio < 1.0, f"Should compress, but ratio is {compression_ratio}"
+    size_fraction = compressed_params / original_params
+    assert size_fraction < 1.0, f"Should compress, but the factors take {size_fraction:.2f} of the original"
 
     # Check reconstruction quality
     reconstructed = U @ np.diag(S) @ Vt
@@ -979,7 +990,7 @@ Knowledge distillation transfers the dark knowledge embedded in a wide, highly a
 | **Teacher ($\mathcal{T}$)** | $100\text{M}$ | $400\text{ MB}$ | $500\text{ ms}$ | $95.0\%$ (Baseline) | Cloud Training Server (Multi-GPU) |
 | **Student ($\mathcal{S}$)** | $10\text{M}$ ($10\times$ smaller) | $40\text{ MB}$ ($10\times$ smaller) | $50\text{ ms}$ ($10\times$ faster) | $93.2\%$ ($1.8\%$ gap) | Edge Device / Mobile SoC |
 
-The parameter, footprint, and latency columns follow directly from the $10\times$ size ratio. The accuracy column is illustrative and shows only the shape a good distillation result takes, a small gap rather than a collapse. It is not measured here and not quoted from a paper. Whether a given student lands within two points of its teacher is an empirical question about that architecture and that dataset, and Milestone 06 is where you answer it with your own numbers.
+The parameter and footprint columns follow directly from the $10\times$ size ratio. The latency column assumes time falls in step with the arithmetic, which is the best case; real speedups are usually smaller. The accuracy column is illustrative and shows only the shape a good distillation result takes, a small gap rather than a collapse. It is not measured here and not quoted from a paper. Whether a given student lands within two points of its teacher is an empirical question about that architecture and that dataset, and Milestone 06 is where you answer it with your own numbers.
 
 ### Temperature Scaling: Revealing Dark Knowledge
 
@@ -1159,7 +1170,7 @@ This test validates teacher-student knowledge transfer with temperature scaling.
 
 **What we're testing**: A differentiable loss combining soft and hard targets
 **Why it matters**: Enables training small models with teacher knowledge
-**Expected**: Student parameters receive gradients; teacher parameters do not
+**Expected**: The loss matches its formula; student parameters receive gradients and teacher parameters do not
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-distillation", "locked": true, "points": 0}
@@ -1194,6 +1205,17 @@ def test_unit_knowledge_distillation():
 
     # Calculate distillation loss - combines soft and hard targets
     loss = kd.distillation_loss(student_output, teacher_output, true_labels)
+
+    # Recompute the mixture independently: 0.7 x KL(teacher || student) at
+    # temperature 3, plus 0.3 x cross-entropy with the true labels
+    def softmax(z):
+        z = np.exp(z - z.max(axis=1, keepdims=True))
+        return z / z.sum(axis=1, keepdims=True)
+    p, q = softmax(teacher_output.data / 3.0), softmax(student_output.data / 3.0)
+    soft = np.mean(np.sum(p * np.log(p / q), axis=1))
+    hard = -np.mean(np.log(softmax(student_output.data)[np.arange(8), true_labels]))
+    expected = 0.7 * soft + 0.3 * hard
+    assert np.isclose(float(loss.data), expected, rtol=1e-3), f"Expected loss {expected:.4f}, got {float(loss.data):.4f}"
 
     # Verify loss is reasonable
     assert isinstance(loss, Tensor), f"Loss must preserve autograd, got {type(loss)}"
@@ -1242,7 +1264,7 @@ The accuracy column is illustrative. It shows the shape of the trade (each stage
 - **Stage 1.** Eighty percent sparsity leaves $5{,}000{,}000$ nonzeros. Their values alone occupy $5{,}000{,}000 \times 4\text{ B} = 20\text{ MB}$, but a bare value array is not something a kernel can multiply with, because nothing records where the values belong. COO pays a $4$-byte index per value, so $5{,}000{,}000 \times 8\text{ B} = 40\text{ MB}$ ($2.5\times$). CSR pays a $2$-byte column index per value plus one $4$-byte row pointer per row, so $5{,}000{,}000 \times 6\text{ B} = 30\text{ MB}$ ($3.3\times$), with the pointer array about $20\text{ KB}$ for a $5120$-wide layer. The table quotes CSR, the cheapest format that actually works. The $5.0\times$ this row used to claim was the value-only number.
 - **Stage 1 latency.** Unchanged. A dense kernel loads the zeros like any other number, and $80\%$ sparsity sits below the $\ge 85\%$ break-even a sparse kernel needs. This stage bought bytes, not time.
 - **Stage 2.** Excising $30\%$ of the channels drops $30\%$ of every affected matrix, so bytes and FLOPs both scale by $0.70$: $30\text{ MB} \to 21\text{ MB}$ and $500\text{ ms} \to 350\text{ ms}$. This counts only the pruned columns, not the matching rows of the next layer.
-- **Stage 3.** At $r = \min(M, N)/8$, a square projection stores $r(M + N) = N^2/4$, a factor of $0.25$. Applied to the half of the parameters that sit in large projections, whose dense size is $35\text{ MB}$, the dense factors take $0.25 \times 35 = 8.75\text{ MB}$, and $10.5 + 8.75 = 19.25\text{ MB}$. The same factor on those layers' FLOPs gives $350 \to 220\text{ ms}$. The rank matters far more than the word "reduction". At the $50\%$ rank this row used to claim, $r = N/2$ is exactly the break-even $r^*$ derived in 📐, and the factorization would come out slightly *larger* than the dense matrix it replaced.
+- **Stage 3.** At $r = \min(M, N)/8$, a square projection stores $r(M + N) = N^2/4$, a factor of $0.25$. Applied to the half of the parameters that sit in large projections, whose dense size is $35\text{ MB}$, the dense factors take $0.25 \times 35 = 8.75\text{ MB}$, and $10.5 + 8.75 = 19.25\text{ MB}$. The same factor on those layers' FLOPs gives $350 \to 220\text{ ms}$. The rank matters far more than the word "reduction". Keeping $50\%$ of the ranks would buy nothing, because $r = N/2$ is exactly the break-even $r^*$ derived in 📐, and the factorization would come out slightly *larger* than the dense matrix it replaced.
 - **Stage 4.** The student is a different dense architecture, so its $5\text{ MB}$ is a design choice rather than a transformation of Stage 3's $19\text{ MB}$.
 
 ### The Zeros Are Not Sticky: Fine-Tuning Un-Prunes a Model
@@ -1400,7 +1422,9 @@ class Compressor:
     """
     Complete compression system for milestone use.
 
-    Provides pruning, distillation, and low-rank approximation techniques.
+    Provides sparsity measurement and both kinds of pruning. Distillation and
+    low-rank approximation stay separate: use KnowledgeDistillation and
+    low_rank_approximate.
 
     This class delegates to the standalone functions (measure_sparsity, magnitude_prune, etc.)
     that students implement, providing a clean OOP interface for milestones.
@@ -1503,7 +1527,8 @@ def explore_compression_with_profiler():
     print(f"   Parameters: {param_count_before:,}")
     print(f"   Sparsity: {sparsity_before:.1f}% (zeros)")
     print(f"   Memory: {memory_before['parameter_memory_mb']:.2f} MB")
-    print(f"   Active parameters: {int(param_count_before * (1 - sparsity_before / 100)):,}")
+    active_before = np.count_nonzero(model.weight.data)
+    print(f"   Nonzero weights: {active_before:,}")
 
     # Record the dense output on a fixed batch. Pruning changes the function the
     # layer computes, and comparing outputs is the only way to see by how much.
@@ -1528,13 +1553,12 @@ def explore_compression_with_profiler():
     print(f"   Parameters: {param_count_after:,} (same, but many are zero)")
     print(f"   Sparsity: {sparsity_after:.1f}% (zeros)")
     print(f"   Memory: {memory_after['parameter_memory_mb']:.2f} MB (same storage)")
-    print(f"   Active parameters: {int(param_count_after * (1 - sparsity_after / 100)):,}")
+    active_after = np.count_nonzero(pruned_model.weight.data)
+    print(f"   Nonzero weights: {active_after:,}")
 
     print("\n📈 COMPRESSION RESULTS")
     print("=" * 70)
     sparsity_gain = sparsity_after - sparsity_before
-    active_before = int(param_count_before * (1 - sparsity_before / 100))
-    active_after = int(param_count_after * (1 - sparsity_after / 100))
     reduction_ratio = active_before / active_after if active_after > 0 else 1
     params_removed = active_before - active_after
 
@@ -1545,13 +1569,13 @@ def explore_compression_with_profiler():
              / np.linalg.norm(output_before))
 
     print(f"   Sparsity increased: {sparsity_before:.1f}% → {sparsity_after:.1f}%")
-    print(f"   Active params reduced: {active_before:,} → {active_after:,}")
-    print(f"   Parameters removed: {params_removed:,} ({sparsity_gain:.1f}% of total)")
-    print(f"   Compression ratio: {reduction_ratio:.1f}x fewer active parameters")
+    print(f"   Nonzero weights reduced: {active_before:,} → {active_after:,}")
+    print(f"   Weights removed: {params_removed:,} ({sparsity_gain:.1f}% of the weights)")
+    print(f"   Compression ratio: {reduction_ratio:.1f}x fewer nonzero weights")
     print(f"   Output drift: {drift:.1%} relative change on a fixed batch")
 
     print("\n💡 Key Insight:")
-    print(f"   Magnitude pruning removes {sparsity_gain:.0f}% of parameters")
+    print(f"   Magnitude pruning removes {sparsity_gain:.0f}% of the weights")
     print(f"   Ideal value-only storage ratio: {reduction_ratio:.1f}x; sparse indices add overhead.")
     print(f"   Drift is what the removal cost this layer's function. On an untrained")
     print(f"   layer the small weights are not the unimportant ones, so treat this")
@@ -1617,7 +1641,7 @@ if __name__ == "__main__":
 r"""
 #### Knowledge Distillation Analysis
 
-Now let's analyze how knowledge distillation compares to other compression techniques for different compression ratios and accuracy preservation goals.
+This cell evaluates the distillation loss for one untrained teacher and student at four temperatures. Watch how raising the temperature changes the soft term while the hard term stays put.
 """
 
 # %%
@@ -1654,7 +1678,6 @@ def analyze_distillation_effectiveness():
     print("   • Higher temperature flattens both distributions, so the KL term shrinks;")
     print("     Hinton et al. scale it by T² to compensate (omitted here for clarity)")
     print("   • The soft term carries the teacher's ranking of wrong answers, not just the right one")
-    print("   • More effective than naive pruning for large reductions")
     print("   • Requires retraining (unlike pruning/quantization)")
     print("\n🚀 Best Use Case:")
     print("   Deploy small student models on edge devices")
@@ -1774,6 +1797,20 @@ def test_module():
 
     print(f"✅ Low-rank: {compression_ratio:.2f}x compression "
           f"({original_size:,} → {compressed_size:,} params), {error:.3f} error")
+
+    # Test 4: The exported Compressor uses its own key names and fractions, not percentages
+    print("🧪 Integration Test: Compressor wrapper...")
+    wrapped = Sequential(Linear(20, 20), ReLU(), Linear(20, 5))
+    returned, stats = Compressor.compress_model(wrapped, {'magnitude_sparsity': 0.5})
+    assert returned is wrapped, "Compression happens in place"
+    assert np.isclose(stats['final_sparsity'], 0.5, atol=0.01), f"Expected a fraction near 0.5, got {stats['final_sparsity']}"
+    assert np.isclose(Compressor.measure_sparsity(wrapped), stats['final_sparsity'])
+    try:
+        Compressor.compress_model(wrapped, {'magnitude_prune': 0.5})
+        assert False, "An unknown setting should be refused, not ignored"
+    except ValueError:
+        pass
+    print("✅ Compressor: settings, units, and return values are correct")
 
     print("\n" + "=" * 50)
     print("🎉 ALL TESTS PASSED! Module ready for export.")

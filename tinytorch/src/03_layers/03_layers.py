@@ -151,7 +151,7 @@ If every weight started equal, all the hidden units in a layer would compute the
 |:---|:---|:---|
 | **LeCun (used here)** | $\sigma = \sqrt{\frac{1}{D_{\text{in}}}}$ | Linear / Sigmoid inputs; maintains unit output variance for linear maps |
 | **Xavier / Glorot** | $\sigma = \sqrt{\frac{2}{D_{\text{in}} + D_{\text{out}}}}$ | Tanh / symmetric activations; harmonizes forward & backward pass signal variance |
-| **He / Kaiming** | $\sigma = \sqrt{\frac{2}{D_{\text{in}}}}$ | ReLU activations; compensates for the $50\%$ variance loss from negative clamping |
+| **He / Kaiming** | $\sigma = \sqrt{\frac{2}{D_{\text{in}}}}$ | ReLU activations; compensates for ReLU halving the mean squared activation |
 
 <div align="center">
   <img src="kaiming_scaling.svg" alt="Kaiming Scale Scaling Factor" width="280px">
@@ -1224,6 +1224,13 @@ def analyze_layer_memory():
 if __name__ == "__main__":
     analyze_layer_memory()
 
+# %% [markdown]
+r"""
+### Compute Cost: How Work Grows with Batch Size
+
+Memory is only half the bill. The next cell counts the multiply-accumulates in one Linear layer and then times it, so you can compare the arithmetic with what the clock says. Before you run it, predict whether throughput in samples per second will rise with batch size.
+"""
+
 # %% nbgrader={"grade": false, "grade_id": "analyze-layer-performance", "solution": false}
 def analyze_layer_performance():
     """📊 Analyze computational complexity of layer operations."""
@@ -1367,6 +1374,19 @@ def test_module():
     shared = Linear(2, 2)
     shared_model = Sequential(shared, ReLU(), Sequential(shared))
     assert shared_model.parameters() == [shared.weight, shared.bias]
+
+    # A Sequential must run the same layers in the same order as the chain by hand.
+    chain = [layer1, activation1, dropout1, layer2, activation2, dropout2, layer3]
+    model = Sequential(*chain[:3], Sequential(*chain[3:]))
+    model.eval()
+    assert not dropout1.training and not dropout2.training, "eval() should reach nested layers"
+    by_hand = test_x
+    for layer in chain:
+        by_hand = layer.forward(by_hand)
+    assert np.array_equal(model(test_x).data, by_hand.data), "Sequential should match the chain by hand"
+    model.train()
+    assert dropout1.training and dropout2.training, "train() should reach nested layers"
+    assert not np.array_equal(model(test_x).data, by_hand.data), "Dropout should be active in training mode"
 
     print("✅ Multi-layer network integration works!")
 
