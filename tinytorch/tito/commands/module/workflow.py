@@ -2000,8 +2000,7 @@ class ModuleWorkflowCommand(BaseCommand):
         filled = int(progress_percent / 5)  # 20 blocks total
         progress_bar = "█" * filled + "░" * (20 - filled)
 
-        # Calculate streak and last activity
-        streak_days = 0  # TODO: Calculate from completion dates
+        # Describe the last activity
         last_activity = "just now"
         if last_updated:
             try:
@@ -2019,8 +2018,6 @@ class ModuleWorkflowCommand(BaseCommand):
         # Header panel with progress summary
         header_text = Text()
         header_text.append(f"Progress: {progress_bar} {completed_count}/{total_modules} modules ({progress_percent}%)\n", style="bold")
-        if streak_days > 0:
-            header_text.append(f"Streak: 🔥 {streak_days} days  •  ", style="dim")
         header_text.append(f"Last activity: {last_activity}", style="dim")
 
         self.console.print(Panel(

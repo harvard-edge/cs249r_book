@@ -51,7 +51,7 @@ SYNC_DISCLOSURE = (
     "  • your account email (as user_id)\n"
     "  • which modules you completed, and when\n"
     "  • which milestones you unlocked/completed, and when\n"
-    "  • your completion percentage and current streak\n"
+    "  • your completion percentage\n"
     "No code, notebooks, or test output is uploaded.\n"
     f"Opt out of automatic sync: set {NO_SYNC_ENV}=1, or run "
     "'tito community sync --disable-auto'."
@@ -243,7 +243,7 @@ class SubmissionHandler:
                 "unlocked_milestones": milestones
             },
             "statistics": {
-                "current_streak_days": 0,  # tito does not calculate a streak yet
+                "current_streak_days": 0,  # the website expects this field; tito keeps no streak
             }
         }
         return payload
@@ -286,10 +286,6 @@ class SubmissionHandler:
                 table.add_row("[bold]Milestone Progress[/bold]")
                 table.add_row("  Total Milestones", str(payload['milestone_progress']['total_milestones']))
                 table.add_row("  Unlocked", str(payload['milestone_progress']['unlocked_count']))
-
-                table.add_row("")
-                table.add_row("[bold]Statistics[/bold]")
-                table.add_row("  Current Streak", str(payload['statistics']['current_streak_days']))
 
                 self.console.print(table)
         except Exception as e:
