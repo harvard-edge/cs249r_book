@@ -32,6 +32,7 @@ def empty_progress() -> dict:
         "completed_modules": [],
         "last_worked": None,
         "last_completed": None,
+        "completion_dates": {},  # {"01": "<ISO time>"}, for completed modules only
         "last_updated": None,
     }
 
@@ -92,6 +93,17 @@ def next_step(project_root: Path, record: dict) -> Optional[str]:
     return f"tito module start {first_open}"
 
 
+def _is_iso_time(value: object) -> bool:
+    """Whether a recorded time is one. Sync uploads these, so nothing else may pass."""
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _clean(data: dict) -> dict:
     """The record with every module reference normalized and unknown ones dropped."""
     record = {**empty_progress(), **data}
@@ -104,6 +116,11 @@ def _clean(data: dict) -> dict:
         record[key] = ids
     for key in _ID_FIELDS:
         record[key] = module_id(record[key]) if record[key] is not None else None
+    dates = record["completion_dates"] if isinstance(record["completion_dates"], dict) else {}
+    record["completion_dates"] = {
+        module_id(entry): when for entry, when in dates.items()
+        if module_id(entry) in record["completed_modules"] and _is_iso_time(when)
+    }
     return record
 
 
