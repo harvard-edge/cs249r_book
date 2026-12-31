@@ -158,7 +158,7 @@ class CheckpointModel(ForwardModel):
             storage_bw = Q_(cal.FALLBACK_STORAGE_BANDWIDTH_GB_S, "GB/s")
             fallback = f"{hardware.name} declares no storage bandwidth; assuming {storage_bw:~P} per writer."
             trace = [fallback]
-            warnings.warn(fallback, stacklevel=2)
+            warnings.warn(fallback, stacklevel=3)
 
         # Writers share the same filesystem even when each writes a separate shard.
         fs_limit = Q_(filesystem_limit_gbs, "GB/s")
@@ -369,7 +369,7 @@ class TrainingMemoryModel(ForwardModel):
             raise ValueError("activation_checkpointing must be 'none', 'selective', or 'full'")
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")
-        _warn_training_context(model, seq_len, stacklevel=3)
+        _warn_training_context(model, seq_len, stacklevel=4)
         validate_count(tp_size, "tp_size")
         validate_count(pp_size, "pp_size")
         validate_count(dp_size, "dp_size")

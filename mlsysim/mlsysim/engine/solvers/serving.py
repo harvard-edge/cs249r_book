@@ -330,7 +330,7 @@ class ServingModel(ForwardModel):
             warnings.warn(
                 f"seq_len ({seq_len}) exceeds the {limit}-token context of {model.name}. "
                 "The time and memory are extrapolated, and the model was not trained for this length.",
-                stacklevel=2,
+                stacklevel=3,
             )
         validate_count(seq_len, f"seq_len ({seq_len})")
         validate_count(batch_size, f"batch_size ({batch_size})")

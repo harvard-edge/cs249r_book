@@ -358,7 +358,7 @@ class EconomicsModel(ForwardModel):
                 f"CapEx and maintenance excluded: {fleet.node.accelerator.name} has no unit_cost in the registry."
             )
             trace = [missing_price]
-            warnings.warn(f"{missing_price} Set unit_cost to compare its TCO with priced hardware.", stacklevel=2)
+            warnings.warn(f"{missing_price} Set unit_cost to compare its TCO with priced hardware.", stacklevel=3)
         total_capex_hardware = unit_cost.to("USD").magnitude * fleet.total_accelerators
         total_capex = total_capex_hardware * infrastructure_multiplier
         # Amortize CapEx over deployment period (default 3-year depreciation

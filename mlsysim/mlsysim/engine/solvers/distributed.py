@@ -557,7 +557,7 @@ class DistributedModel(ForwardModel):
         dp_size = n_accelerators // parallel_group_size
 
         if topology_override is not None:
-            warnings.warn("topology_override is reserved and does not change the result.", stacklevel=2)
+            warnings.warn("topology_override is reserved and does not change the result.", stacklevel=3)
 
         # Global batch is divided by DP size (TP/PP/EP split the model, not the batch).
         # Synchronous DP is gated by the largest local batch when the split is uneven.
@@ -568,14 +568,14 @@ class DistributedModel(ForwardModel):
             warnings.warn(
                 f"microbatch_count ({microbatch_count}) exceeds the {local_batch} "
                 f"sample(s) each replica holds. Using {local_batch} microbatch(es).",
-                stacklevel=2,
+                stacklevel=3,
             )
             microbatch_count = local_batch
         if batch_size < dp_size:
             warnings.warn(
                 f"batch_size ({batch_size}) < dp_size ({dp_size}): "
                 f"some ranks will be idle. Using local_batch=1.",
-                stacklevel=2,
+                stacklevel=3,
             )
         trainable_fraction = 1.0
         if is_lora:
@@ -646,7 +646,7 @@ class DistributedModel(ForwardModel):
             if tp_size > 1 or ep_size > 1:
                 warnings.warn(
                     f"'{model.name}' has no hidden_dim, so its tensor- and expert-parallel communication is priced at zero.",
-                    stacklevel=2,
+                    stacklevel=3,
                 )
             hidden_dim = 0  # no activation collectives to price
         activation_bytes = local_batch * seq_len * hidden_dim * precision_bytes / (ep_size * launches)

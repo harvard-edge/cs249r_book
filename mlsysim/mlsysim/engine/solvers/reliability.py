@@ -304,7 +304,7 @@ class SeriesFailureModel(ForwardModel):
             warnings.warn(
                 f"n_devices ({n_devices}) does not fill whole nodes of {devices_per_node}. Components shared by a "
                 "node are charged by the fraction of the node in use, so the MTBF is an upper estimate.",
-                stacklevel=2,
+                stacklevel=3,
             )
         if component_mttf.keys() != per_node.keys():
             raise ValueError("component_mttf and per_node must specify the same component classes")

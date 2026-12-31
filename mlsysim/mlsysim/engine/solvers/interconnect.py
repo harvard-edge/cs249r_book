@@ -293,7 +293,7 @@ class CommunicationIntensityModel(ForwardModel):
     requires = ("workload", "link_bandwidth", "peak_flops")
     produces = CommunicationIntensityResult
 
-    def solve(self, model, sequences_per_worker, link_bandwidth, peak_flops,
+    def solve(self, model, sequences_per_worker: int, link_bandwidth, peak_flops,
               precision="fp16") -> CommunicationIntensityResult:
         """Compare gradient bytes per FLOP with the fabric balance.
 
@@ -301,7 +301,7 @@ class CommunicationIntensityModel(ForwardModel):
         ----------
         model : object
             Workload with parameter count, dimensions, and weight size.
-        sequences_per_worker : object
+        sequences_per_worker : int
             Positive sequences processed per worker per step.
         link_bandwidth : object
             Positive link bandwidth in byte/s.

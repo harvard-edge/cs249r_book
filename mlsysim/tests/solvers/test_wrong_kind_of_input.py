@@ -1,8 +1,11 @@
 """Inputs of the wrong kind are refused, rather than turned into a plausible number."""
 
+import inspect
+
+import numpy as np
 import pytest
 
-from mlsysim import Hardware, Models, Q_, Systems
+from mlsysim import Hardware, Models, Q_, Systems, solvers
 from mlsysim.core._validation import (
     validate_at_least,
     validate_nonnegative,
@@ -10,6 +13,7 @@ from mlsysim.core._validation import (
     validate_range,
 )
 from mlsysim.engine.solvers._decode import validate_decoder
+from mlsysim.engine.solvers.base import ForwardModel
 from mlsysim.models.types import TransformerWorkload
 from mlsysim.physics.serving import calc_speculative_expected_tokens
 from mlsysim.solvers import (
@@ -94,3 +98,49 @@ def test_every_registered_encoder_is_refused_and_every_decoder_is_accepted():
         except ValueError:
             refused.add(name)
     assert refused == encoders
+
+
+def solver_classes():
+    found = [value for value in vars(solvers).values() if inspect.isclass(value) and hasattr(value, "solve")]
+    assert len(found) > 200
+    return found
+
+
+def test_every_solver_checks_its_numbers():
+    for solver in solver_classes():
+        if not inspect.isabstract(solver):
+            assert hasattr(solver.solve, "__wrapped__"), solver.__name__
+
+
+@pytest.mark.parametrize("value, message", [
+    (True, "turns must be a number, got True"),
+    (float("nan"), "turns must be finite, got nan"),
+    (2.5, "turns must be a whole number, got 2.5"),
+    (np.bool_(True), "turns must be a number, got True"),
+    (np.float32(2.5), "turns must be a whole number, got 2.5"),
+    (Q_("nan GB/s"), "turns must be finite, got nan"),
+])
+def test_a_count_is_checked_by_position_and_by_name(value, message):
+    class Turns(ForwardModel):
+        def solve(self, turns: int, share: float = 0.5, verbose: bool = False, label=None):
+            return turns, share, verbose, label
+
+    with pytest.raises(ValueError, match=message):
+        Turns().solve(value)
+    with pytest.raises(ValueError, match=message):
+        Turns().solve(turns=value)
+    # Whole-valued floats, fractions of a share, flags, and arguments of no declared type still pass.
+    assert Turns().solve(8.0, 0.25, True, label=True) == (8.0, 0.25, True, True)
+
+
+@pytest.mark.parametrize("solve, message", [
+    (lambda: solvers.ServingModel().solve(Models.Language.GPT2, Hardware.Cloud.H100, seq_len=2000), "extrapolated"),
+    (lambda: solvers.SeriesFailureModel().solve(
+        n_devices=9, devices_per_node=8, component_mttf={"nic": Q_(1000, "hour")}, per_node={"nic": 1}), "whole nodes"),
+    (lambda: solvers.TrainingMemoryModel().solve(
+        Models.Language.GPT2, Hardware.Cloud.H100, batch_size=1, seq_len=2000), "exceeds"),
+])
+def test_a_warning_names_the_line_that_called_solve(solve, message):
+    with pytest.warns(UserWarning, match=message) as caught:
+        solve()
+    assert [w.filename for w in caught if message in str(w.message)] == [__file__]
