@@ -1,38 +1,39 @@
 # Makefile for TinyTorch LaTeX paper
-# Uses LuaLaTeX for emoji support
+# Builds the full paper in arxiv/ with pdfLaTeX, as arXiv does
 
-# Main document name (without extension)
+# Folder and main document name (without extension)
+SRC = arxiv
 DOC = paper
 
 # LaTeX compiler
-LATEX = lualatex
+LATEX = pdflatex
 LATEXFLAGS = -interaction=nonstopmode
 
 # BibTeX compiler (for natbib)
 BIBTEX = bibtex
 
 # Output files
-PDF = $(DOC).pdf
-AUX = $(DOC).aux
-BBL = $(DOC).bbl
-BLG = $(DOC).blg
-LOG = $(DOC).log
-OUT = $(DOC).out
+PDF = $(SRC)/$(DOC).pdf
+AUX = $(SRC)/$(DOC).aux
+BBL = $(SRC)/$(DOC).bbl
+BLG = $(SRC)/$(DOC).blg
+LOG = $(SRC)/$(DOC).log
+OUT = $(SRC)/$(DOC).out
 
 # Source files
-TEX = $(DOC).tex
-BIB = references.bib
+TEX = $(wildcard $(SRC)/*.tex)
+BIB = $(SRC)/references.bib
 
 # Default target
 all: $(PDF)
 
 # Build PDF with full compilation cycle (3 passes for references)
 $(PDF): $(TEX) $(BIB)
-	@echo "Compiling $(TEX) with LuaLaTeX (for emoji support)..."
-	$(LATEX) $(LATEXFLAGS) $(TEX)
-	$(BIBTEX) $(DOC)
-	$(LATEX) $(LATEXFLAGS) $(TEX)
-	$(LATEX) $(LATEXFLAGS) $(TEX)
+	@echo "Compiling $(SRC)/$(DOC).tex with pdfLaTeX..."
+	cd $(SRC) && $(LATEX) $(LATEXFLAGS) $(DOC)
+	cd $(SRC) && $(BIBTEX) $(DOC)
+	cd $(SRC) && $(LATEX) $(LATEXFLAGS) $(DOC)
+	cd $(SRC) && $(LATEX) $(LATEXFLAGS) $(DOC)
 	@if [ -f $(PDF) ]; then \
 		echo "✓ PDF created successfully: $(PDF)"; \
 	else \
@@ -44,7 +45,7 @@ $(PDF): $(TEX) $(BIB)
 # Quick compile (single pass, no bibtex)
 quick:
 	@echo "Quick compile (single pass)..."
-	$(LATEX) $(LATEXFLAGS) $(TEX)
+	cd $(SRC) && $(LATEX) $(LATEXFLAGS) $(DOC)
 
 # Open the PDF
 view: $(PDF)
@@ -58,8 +59,8 @@ paper: $(PDF) view
 clean:
 	@echo "Cleaning auxiliary files..."
 	rm -f $(AUX) $(LOG) $(BBL) $(BLG) $(OUT)
-	rm -f $(DOC).fls $(DOC).fdb_latexmk $(DOC).synctex.gz
-	rm -f $(DOC).bcf $(DOC).run.xml
+	rm -f $(SRC)/$(DOC).fls $(SRC)/$(DOC).fdb_latexmk $(SRC)/$(DOC).synctex.gz
+	rm -f $(SRC)/$(DOC).bcf $(SRC)/$(DOC).run.xml
 	@echo "✓ Auxiliary files cleaned"
 
 # Clean everything including PDF

@@ -1,65 +1,21 @@
 # TinyTorch Research Paper
 
-Complete LaTeX source for the TinyTorch research paper.
-
----
+LaTeX source for *TinyTorch: Building Machine Learning Systems from First Principles* ([arXiv:2601.19107](https://arxiv.org/abs/2601.19107)).
 
 ## Files
 
-- **[paper.tex](paper.tex)** - Main paper (13 pages, ACM two-column format)
-- **[references.bib](references.bib)** - Bibliography
-- **[Makefile](Makefile)** - Build rules (requires LaTeX installation)
+- **[arxiv/paper.tex](arxiv/paper.tex)**: the paper. The website and arXiv both use this version.
+- **[arxiv/references.bib](arxiv/references.bib)**: its bibliography.
+- **[arxiv/measurements/](arxiv/measurements/)**: the scripts and raw results behind the measured numbers.
+- **[Makefile](Makefile)**: build rules.
+- **[paper.tex](paper.tex)**: an earlier 13-page version, kept for reference. It is no longer built and has not been updated.
 
----
-
-## Quick Start: Get PDF
-
-### Option 1: Overleaf (Recommended)
-
-1. Go to [Overleaf.com](https://www.overleaf.com)
-2. Create free account
-3. Upload `paper.tex` and `references.bib`
-4. Click "Recompile"
-5. Download PDF
-
-### Option 2: Local Compilation
+## Build
 
 ```bash
 make
 ```
 
-Requires LaTeX installation (MacTeX or BasicTeX with LuaLaTeX).
+This writes `arxiv/paper.pdf`. It needs a LaTeX installation, such as MacTeX or TeX Live, and uses pdfLaTeX and BibTeX.
 
----
-
-## Paper Details
-
-- **Format**: ACM conference format (`acmart`, `sigconf`), compiled with LuaLaTeX
-- **Length**: 13 pages
-- **Sections**: 9 complete sections
-- **Tables**: 5 (related material, modules, milestones, faulty convolutions, competencies)
-- **Code listings**: 6 (syntax-highlighted Python examples)
-- **References**: 41 citations
-
----
-
-## Key Contributions
-
-1. **Progressive disclosure** - Each operation gets its forward half in Module 01 and its backward half in Module 06
-2. **Systems-first curriculum design** - Memory/FLOPs from Module 01
-3. **Historical milestone validation** - 70 years of ML as learning modules
-4. **Constructionist framework building** - Students build complete ML system
-
-Framed as design contribution with empirical validation as future work.
-
----
-
-## Submission Venues
-
-- **ArXiv** - Immediate (establish priority)
-- **SIGCSE 2026** - August deadline (may need 6-page condensed version)
-- **ICER 2026** - After classroom data (full empirical study)
-
----
-
-Ready for submission! Upload to Overleaf to get your PDF.
+On Overleaf, upload the contents of `arxiv/`, set `paper.tex` as the main document, and choose pdfLaTeX as the compiler.
