@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -82,6 +84,39 @@ def test_nanogpt_request_ttft_ends_at_first_token_then_itl_uses_cache() -> None:
     assert result["first_decode_latency_s"] == result["itl_samples_s"][0]
     assert result["ttft_s"] == result["request_ttft_s"]
     assert result["request_end_to_end_latency_s"] >= result["request_ttft_s"]
+
+
+@pytest.mark.parametrize("emit_sidecar", [False, True])
+def test_decode_request_excludes_roofline_reporting(monkeypatch, emit_sidecar) -> None:
+    from mlperf import roofline
+    from mlperf.reference.cloud import nanogpt_decode
+
+    elapsed = 0.0
+
+    class TimedDecode(NanoGPTDecode):
+        def _sample(self, logits):
+            nonlocal elapsed
+            elapsed += 1.0
+            return super()._sample(logits)
+
+    @contextmanager
+    def measure(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += 10.0  # Load machine capabilities.
+        yield {}
+        elapsed += 20.0  # Fingerprint the machine and write the sidecar.
+
+    clock = SimpleNamespace(perf_counter=lambda: elapsed)
+    monkeypatch.setattr(nanogpt_decode, "time", clock)
+    monkeypatch.setattr(roofline, "measure_roofline", measure)
+    result = TimedDecode(_FakeNanoGPT(), prefill_ctx=4, decode_steps=4).run(
+        emit_sidecar=emit_sidecar
+    )
+
+    assert elapsed == (34.0 if emit_sidecar else 4.0)
+    assert result["request_ttft_s"] == 1.0
+    assert result["itl_samples_s"] == [1.0, 1.0, 1.0]
+    assert result["request_end_to_end_latency_s"] == 4.0
 
 
 def test_nanogpt_inference_prompt_is_fixed_across_run_seeds() -> None:

@@ -14,6 +14,8 @@ not model concurrent requests, an arrival process, queueing, or a server SLO.
 
 import statistics
 import time
+from contextlib import nullcontext
+
 import torch
 
 from mlperf.harness import percentile
@@ -113,34 +115,30 @@ class NanoGPTDecode:
             # additional cached forward pass would actually emit token two.
             output_token = self._sample(logits[:, -1, :])
             _sync(device)
-            request_ttft = time.perf_counter() - request_start
+            decode_start = time.perf_counter()
+            request_ttft = decode_start - request_start
             generated_tokens = [output_token]
 
             per_step = []
             n_loop = self.decode_steps - 1
-            if emit_sidecar and n_loop > 0:
+            measurement = nullcontext()
+            if emit_sidecar:
                 from mlperf.roofline import measure_roofline
 
-                with measure_roofline(
+                measurement = measure_roofline(
                     "causal-language-modeling",
                     analytic_flops=lambda: flops_per_step * n_loop,
                     analytic_bytes=lambda: bytes_per_step * n_loop,
                     n_iter=n_loop,
-                ) as roofline_context:
+                )
+
+            with measurement as roofline_context:
+                if roofline_context is not None:
                     roofline_context.update(
                         {"mode": "inference", "phase": "decode", "model": "NanoGPT"}
                     )
-                    for _ in range(n_loop):
-                        _sync(device)
-                        t = time.perf_counter()
-                        logits, kv = self.model(
-                            output_token, use_kv_cache=True, past_key_values=kv
-                        )
-                        output_token = self._sample(logits[:, -1, :])
-                        _sync(device)
-                        per_step.append(time.perf_counter() - t)
-                        generated_tokens.append(output_token)
-            else:
+                    # Resume the request clock after setting up diagnostics.
+                    decode_start = time.perf_counter()
                 for _ in range(n_loop):
                     _sync(device)
                     t = time.perf_counter()
@@ -149,10 +147,12 @@ class NanoGPTDecode:
                     )
                     output_token = self._sample(logits[:, -1, :])
                     _sync(device)
-                    per_step.append(time.perf_counter() - t)
+                    token_ready = time.perf_counter()
+                    per_step.append(token_ready - t)
                     generated_tokens.append(output_token)
 
-            request_end_to_end_latency = time.perf_counter() - request_start
+            # Include the gaps between steps, but not the sidecar write on exit.
+            request_end_to_end_latency = request_ttft + (token_ready - decode_start)
 
         kv_bytes = kv_cache_bytes(kv)
         median_itl = statistics.median(per_step) if per_step else float("nan")
