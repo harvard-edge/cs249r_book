@@ -17,6 +17,7 @@ from argparse import ArgumentParser, Namespace, SUPPRESS
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
@@ -338,12 +339,12 @@ class NBGraderCommand(BaseCommand):
         elif getattr(args, "module_range", None):
             modules_to_process = self._parse_module_range(args.module_range)
             if not modules_to_process:
-                console.print(f"[red]No modules found for range '{args.module_range}'[/red]")
+                console.print(f"[red]No modules found for range '{escape(str(args.module_range))}'[/red]")
                 return 1
         elif args.module:
             resolved_module = self._resolve_module_name(args.module)
             if not resolved_module:
-                console.print(f"[red]Module '{args.module}' not found[/red]")
+                console.print(f"[red]Module '{escape(str(args.module))}' not found[/red]")
                 self._show_available_modules()
                 return 1
             modules_to_process = [resolved_module]
@@ -417,14 +418,14 @@ class NBGraderCommand(BaseCommand):
         try:
             notebook = json.loads(notebook_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            console.print(f"[red]Invalid notebook JSON: {notebook_file.relative_to(self.project_root)} ({exc})[/red]")
+            console.print(f"[red]Invalid notebook JSON: {notebook_file.relative_to(self.project_root)} ({escape(str(exc))})[/red]")
             return False
 
         validation_errors = self._prepare_notebook_for_nbgrader(notebook, release_tier=release_tier)
         if validation_errors:
             console.print(f"[red]NBGrader metadata errors in {notebook_file.relative_to(self.project_root)}:[/red]")
             for error in validation_errors:
-                console.print(f"[red]  • {error}[/red]")
+                console.print(f"[red]  • {escape(str(error))}[/red]")
             return False
 
         assignment_file.write_text(json.dumps(notebook, indent=1) + "\n", encoding="utf-8")
@@ -485,7 +486,7 @@ class NBGraderCommand(BaseCommand):
 
         target.parent.mkdir(parents=True, exist_ok=True)
         self.console.print(
-            f"{reason}; converting {source_file.relative_to(self.project_root)} "
+            f"{escape(str(reason))}; converting {source_file.relative_to(self.project_root)} "
             f"→ {target.relative_to(self.project_root)}"
         )
         result = self._run_external([

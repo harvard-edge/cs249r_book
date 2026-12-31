@@ -1,6 +1,7 @@
 # tito/commands/login.py
 import time
 from argparse import ArgumentParser, Namespace
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm
 from tito.commands.base import BaseCommand
@@ -91,7 +92,7 @@ class LoginCommand(BaseCommand):
                 try:
                     save_credentials(tokens)
                 except OSError as e:
-                    self.console.print(f"[red]Could not save credentials: {e}[/red]")
+                    self.console.print(f"[red]Could not save credentials: {escape(str(e))}[/red]")
                     return 1
                 self.console.print(f"[green]Success! Logged in as {tokens['user_email']}[/green]")
                 self._record_sync_consent()
@@ -103,7 +104,7 @@ class LoginCommand(BaseCommand):
                 self.console.print("   [bold green]tito community login[/bold green]\n")
                 return 1
         except Exception as e:
-            self.console.print(f"[red]Error: {e}[/red]")
+            self.console.print(f"[red]Error: {escape(str(e))}[/red]")
             return 1
 
     def _record_sync_consent(self) -> None:
@@ -138,7 +139,7 @@ class LoginCommand(BaseCommand):
         try:
             set_auto_sync_consent(allowed)
         except OSError as e:
-            self.console.print(f"[yellow]Could not save your sync preference: {e}[/yellow]")
+            self.console.print(f"[yellow]Could not save your sync preference: {escape(str(e))}[/yellow]")
 
     def _offer_post_login_sync(self) -> None:
         """Offer to upload progress completed *before* logging in.
@@ -224,5 +225,5 @@ class LogoutCommand(BaseCommand):
             self.console.print("[green]✅ Successfully logged out of TinyTorch![/green]")
             return 0
         except Exception as e:
-            self.console.print(f"[red]Error during logout: {e}[/red]")
+            self.console.print(f"[red]Error during logout: {escape(str(e))}[/red]")
             return 1

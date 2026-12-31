@@ -7,6 +7,7 @@ real-world ML engineering skills.
 """
 
 from argparse import ArgumentParser, Namespace
+from rich.markup import escape
 from rich.panel import Panel
 from rich import box
 from rich.progress import Progress, BarColumn, TextColumn, SpinnerColumn, TimeElapsedColumn
@@ -450,7 +451,7 @@ class MilestoneSystem:
                     milestones[str(milestone_id)] = milestone_data
 
             except Exception as e:
-                self.console.print(f"[yellow]Warning: Could not load main milestone config: {e}[/yellow]")
+                self.console.print(f"[yellow]Warning: Could not load main milestone config: {escape(str(e))}[/yellow]")
 
         # Also try to load era-specific configurations
         era_paths = [
@@ -471,7 +472,7 @@ class MilestoneSystem:
                         milestones[str(milestone_id)] = milestone_data
 
                 except Exception as e:
-                    self.console.print(f"[yellow]Warning: Could not load era config {era_path}: {e}[/yellow]")
+                    self.console.print(f"[yellow]Warning: Could not load era config {era_path}: {escape(str(e))}[/yellow]")
 
         # If no milestones loaded, use MILESTONE_SCRIPTS as fallback
         if not milestones:
@@ -1149,7 +1150,7 @@ class MilestoneCommand(BaseCommand):
 
         except Exception as e:
             console.print(Panel(
-                f"[red]❌ Error running demo: {e}[/red]\n\n"
+                f"[red]❌ Error running demo: {escape(str(e))}[/red]\n\n"
                 f"[dim]You can manually run: python capabilities/{demo_file}[/dim]",
                 title="Demo Error",
                 border_style="red"
@@ -1246,7 +1247,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in MILESTONE_SCRIPTS:
             alias_list = ', '.join(sorted(MILESTONE_ALIASES.keys()))
             console.print(Panel(
-                f"[red]Invalid milestone: {args.milestone_id}[/red]\n\n"
+                f"[red]Invalid milestone: {escape(str(args.milestone_id))}[/red]\n\n"
                 f"Valid IDs: {', '.join(sorted(MILESTONE_SCRIPTS.keys()))}\n"
                 f"Valid names: {alias_list}",
                 title="Invalid Milestone",
@@ -1480,7 +1481,7 @@ class MilestoneCommand(BaseCommand):
             try:
                 returncode = run_milestone_script(script_file)
             except Exception as e:
-                console.print(f"[red]Error running {script_name}: {e}[/red]")
+                console.print(f"[red]Error running {script_name}: {escape(str(e))}[/red]")
                 returncode = 1
             if returncode in INTERRUPTED_EXIT_CODES:
                 console.print(f"\n\n[yellow]⚠️ Milestone interrupted by user (Part {part_no} not recorded)[/yellow]")
@@ -1638,7 +1639,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in MILESTONE_SCRIPTS:
             alias_list = ', '.join(sorted(MILESTONE_ALIASES.keys()))
             console.print(Panel(
-                f"[red]Invalid milestone: {args.milestone_id}[/red]\n\n"
+                f"[red]Invalid milestone: {escape(str(args.milestone_id))}[/red]\n\n"
                 f"Valid IDs: {', '.join(sorted(MILESTONE_SCRIPTS.keys()))}\n"
                 f"Valid names: {alias_list}",
                 title="Invalid Milestone",
@@ -1716,5 +1717,5 @@ class MilestoneCommand(BaseCommand):
                 prompt="Sync this achievement to your profile?",
             )
         except Exception as e:
-            self.console.print(f"[yellow]⚠️ Could not sync: {e}[/yellow]")
+            self.console.print(f"[yellow]⚠️ Could not sync: {escape(str(e))}[/yellow]")
             self.console.print("[dim]Your progress is saved locally and will sync next time.[/dim]")

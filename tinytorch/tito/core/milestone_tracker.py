@@ -123,7 +123,7 @@ def normalize(data: Any) -> Dict[str, Any]:
         registry = _registry()
         kept, unverified = [], list(merged.get("unverified_legacy_completions", []))
         for mid in merged["completed_milestones"]:
-            milestone = registry.get(mid)
+            milestone = registry.get(mid) if isinstance(mid, str) else None
             if milestone is not None and part_count(milestone) == 1:
                 kept.append(mid)
             elif mid not in unverified:

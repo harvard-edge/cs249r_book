@@ -18,6 +18,7 @@ from pathlib import Path
 from argparse import ArgumentParser, Namespace
 from typing import Dict, Any, Optional
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 from rich.prompt import Prompt, Confirm
@@ -221,7 +222,7 @@ class SetupCommand(BaseCommand):
                             progress.update(task, description=f"[green]✅ {pkg_name}[/green]")
                         else:
                             progress.update(task, description=f"[red]❌ {pkg_name} failed[/red]")
-                            self.console.print(f"[red]Error installing {pkg_spec}: {result.stderr}[/red]")
+                            self.console.print(f"[red]Error installing {pkg_spec}: {escape(str(result.stderr))}[/red]")
                             return False
 
                     except subprocess.TimeoutExpired:
@@ -229,7 +230,7 @@ class SetupCommand(BaseCommand):
                         self.console.print(f"[yellow]Warning: {pkg_spec} installation timed out[/yellow]")
                     except Exception as e:
                         progress.update(task, description=f"[red]❌ {pkg_name} error[/red]")
-                        self.console.print(f"[red]Error installing {pkg_spec}: {e}[/red]")
+                        self.console.print(f"[red]Error installing {pkg_spec}: {escape(str(e))}[/red]")
                         return False
 
         # Install Tiny🔥Torch in development mode
@@ -258,12 +259,12 @@ class SetupCommand(BaseCommand):
                         progress.update(task, description="[green]✅ Tiny🔥Torch installed[/green]")
                     else:
                         progress.update(task, description="[red]❌ Tiny🔥Torch install failed[/red]")
-                        self.console.print(f"[red]Failed to install Tiny🔥Torch: {result.stderr}[/red]")
+                        self.console.print(f"[red]Failed to install Tiny🔥Torch: {escape(str(result.stderr))}[/red]")
                         return False
 
                 except Exception as e:
                     progress.update(task, description="[red]❌ Tiny🔥Torch error[/red]")
-                    self.console.print(f"[red]Error installing Tiny🔥Torch: {e}[/red]")
+                    self.console.print(f"[red]Error installing Tiny🔥Torch: {escape(str(e))}[/red]")
                     return False
 
         # Register Jupyter kernel so notebooks use this Python environment
@@ -291,7 +292,7 @@ class SetupCommand(BaseCommand):
             self.console.print("[yellow]   Fix: pip install ipykernel[/yellow]")
             return False
         except Exception as e:
-            self.console.print(f"[red]❌ Kernel registration error: {e}[/red]")
+            self.console.print(f"[red]❌ Kernel registration error: {escape(str(e))}[/red]")
             return False
 
         return True
@@ -373,7 +374,7 @@ class SetupCommand(BaseCommand):
             )
 
             if result.returncode != 0:
-                self.console.print(f"[red]Failed to create virtual environment: {result.stderr}[/red]")
+                self.console.print(f"[red]Failed to create virtual environment: {escape(str(result.stderr))}[/red]")
                 return False
 
             self.console.print(f"✅ Virtual environment created at {venv_path}")
@@ -395,7 +396,7 @@ class SetupCommand(BaseCommand):
             return True
 
         except Exception as e:
-            self.console.print(f"[red]Error creating virtual environment: {e}[/red]")
+            self.console.print(f"[red]Error creating virtual environment: {escape(str(e))}[/red]")
             return False
 
 
@@ -511,7 +512,7 @@ class SetupCommand(BaseCommand):
             if passed:
                 self.console.print(f"  [green]✅ {check_name}[/green]")
             elif error:
-                self.console.print(f"  [red]❌ {check_name}: {error}[/red]")
+                self.console.print(f"  [red]❌ {check_name}: {escape(str(error))}[/red]")
             else:
                 self.console.print(f"  [red]❌ {check_name}[/red]")
 
@@ -643,7 +644,7 @@ class SetupCommand(BaseCommand):
                     self.console.print("[yellow]⚠️  Community connection timed out or was cancelled.[/yellow]")
                     self.console.print("[yellow]💡 You can complete this anytime with:[/yellow] [bold green]tito community login[/bold green]")
             except Exception as e:
-                 self.console.print(f"[yellow]⚠️  Error during login: {e}[/yellow]")
+                 self.console.print(f"[yellow]⚠️  Error during login: {escape(str(e))}[/yellow]")
         else:
             self.console.print("[dim]No problem! You can join anytime at mlsysbook.ai/tinytorch/community/[/dim]")
 
@@ -666,7 +667,7 @@ class SetupCommand(BaseCommand):
                     self.console.print("[yellow]⚠️  Community connection timed out or was cancelled.[/yellow]")
                     self.console.print("[yellow]💡 You can complete this anytime with:[/yellow] [bold green]tito community login[/bold green]")
             except Exception as e:
-                 self.console.print(f"[yellow]⚠️  Error during login: {e}[/yellow]")
+                 self.console.print(f"[yellow]⚠️  Error during login: {escape(str(e))}[/yellow]")
         else:
             self.console.print("[dim]You can connect to the community anytime with 'tito community login'.[/dim]")
 
@@ -744,5 +745,5 @@ class SetupCommand(BaseCommand):
             self.console.print("\n[yellow]Setup cancelled by user[/yellow]")
             return 130
         except Exception as e:
-            self.console.print(f"[red]Setup failed: {e}[/red]")
+            self.console.print(f"[red]Setup failed: {escape(str(e))}[/red]")
             return 1

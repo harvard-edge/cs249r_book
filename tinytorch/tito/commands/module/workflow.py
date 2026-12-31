@@ -360,7 +360,7 @@ class ModuleWorkflowCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            self.console.print(f"[red]❌ Module {normalized} not found[/red]")
+            self.console.print(f"[red]❌ Module {escape(str(normalized))} not found[/red]")
             max_module = max(module_mapping.keys()) if module_mapping else "??"
             self.console.print(f"💡 Available modules: 01-{max_module}")
             return 1
@@ -515,7 +515,7 @@ class ModuleWorkflowCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            self.console.print(f"[red]❌ Module {normalized} not found[/red]")
+            self.console.print(f"[red]❌ Module {escape(str(normalized))} not found[/red]")
             return 1
 
         module_name = module_mapping[normalized]
@@ -659,7 +659,7 @@ class ModuleWorkflowCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            self.console.print(f"[red]❌ Module {normalized} not found[/red]")
+            self.console.print(f"[red]❌ Module {escape(str(normalized))} not found[/red]")
             max_module = max(module_mapping.keys()) if module_mapping else "??"
             self.console.print(f"💡 Available modules: 01-{max_module}")
             return 1
@@ -946,7 +946,7 @@ class ModuleWorkflowCommand(BaseCommand):
             self.console.print("[dim]Activate your virtual environment, or run: tito setup[/dim]")
             return 1
         except Exception as e:
-            self.console.print(f"[red]❌ Failed to launch Jupyter: {e}[/red]")
+            self.console.print(f"[red]❌ Failed to launch Jupyter: {escape(str(e))}[/red]")
             return 1
 
     def complete_module(self, module_number: Optional[str] = None, skip_tests: bool = False, skip_export: bool = False) -> int:
@@ -967,7 +967,7 @@ class ModuleWorkflowCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            self.console.print(f"[red]❌ Module {normalized} not found[/red]")
+            self.console.print(f"[red]❌ Module {escape(str(normalized))} not found[/red]")
             return 1
 
         module_name = module_mapping[normalized]
@@ -1296,7 +1296,7 @@ class ModuleWorkflowCommand(BaseCommand):
         if snapshot is None and not notebook_path.exists():
             error = self._unreadable_notebook_error(module_name)
             if verbose:
-                self.console.print(f"   [red]❌ {error}[/red]")
+                self.console.print(f"   [red]❌ {escape(str(error))}[/red]")
             return {
                 'passed': 0,
                 'failed': 1,
@@ -1349,7 +1349,7 @@ class ModuleWorkflowCommand(BaseCommand):
                 error = (f"Notebook tests did not finish within {timeouts.TEST}s and were stopped. "
                          "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
                 if verbose:
-                    self.console.print(f"[red]❌ {error}[/red]")
+                    self.console.print(f"[red]❌ {escape(str(error))}[/red]")
                 return {'passed': 0, 'failed': 1,
                         'tests': [{'name': 'notebook_timeout', 'passed': False, 'error': error}],
                         'returncode': 1}
@@ -1772,7 +1772,7 @@ class ModuleWorkflowCommand(BaseCommand):
             self.console.print("[yellow]   Fix: pip install nbdev[/yellow]")
             return 1
         except Exception as error:
-            self.console.print(f"[red]❌ Export failed: {error}[/red]")
+            self.console.print(f"[red]❌ Export failed: {escape(str(error))}[/red]")
             return 1
 
     # Progress: the record itself lives in tito.core.progress, shared by every command.
@@ -1943,7 +1943,7 @@ class ModuleWorkflowCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            self.console.print(f"[red]❌ Module {normalized} not found[/red]")
+            self.console.print(f"[red]❌ Module {escape(str(normalized))} not found[/red]")
             return 1
 
         folder = module_mapping[normalized]
@@ -1972,7 +1972,7 @@ class ModuleWorkflowCommand(BaseCommand):
         module_mapping = get_module_mapping()
         progress, problem = read_progress(self.config.project_root)
         if problem:
-            self.console.print(f"[yellow]⚠️  {problem}[/yellow]")
+            self.console.print(f"[yellow]⚠️  {escape(str(problem))}[/yellow]")
 
         started = progress.get('started_modules', [])
         completed = progress.get('completed_modules', [])
@@ -2273,4 +2273,4 @@ class ModuleWorkflowCommand(BaseCommand):
             pass
         except Exception as e:
             # Don't fail the workflow if milestone checking fails
-            self.console.print(f"[dim]Note: Could not check milestone unlocks: {e}[/dim]")
+            self.console.print(f"[dim]Note: Could not check milestone unlocks: {escape(str(e))}[/dim]")

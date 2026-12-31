@@ -334,7 +334,7 @@ def test_m8_completion_date_is_recorded_and_uploaded(completed):
     assert payload["module_progress"]["completion_dates"] == dates
 
 
-@pytest.mark.parametrize("bad", [{"notes": "private"}, ["x"], 42, None, "yesterday"])
+@pytest.mark.parametrize("bad", [{"notes": "private"}, ["x"], 42, None, "yesterday", "2026-01-01", "2026-01-01X12:00:00"])
 def test_only_real_times_are_kept_as_completion_dates(tmp_path, bad):
     """Sync uploads these values, so a damaged record must not send anything else."""
     record = {"completed_modules": ["01", "02"], "completion_dates": {"01": bad, "02": "2026-12-30T10:00:00"}}
@@ -343,6 +343,58 @@ def test_only_real_times_are_kept_as_completion_dates(tmp_path, bad):
     cleaned = read_progress(tmp_path)[0]
     assert cleaned["completed_modules"] == ["01", "02"]
     assert cleaned["completion_dates"] == {"02": "2026-12-30T10:00:00"}
+
+
+def test_sync_sends_only_real_milestones_and_times(tmp_path):
+    """The upload is built from files on disk, which can be damaged or edited."""
+    tito = tmp_path / ".tito"
+    tito.mkdir()
+    (tito / "progress.json").write_text(json.dumps(
+        {"completed_modules": ["01"], "last_updated": {"notes": "private"}, "streak": "private"}), encoding="utf-8")
+    (tito / "milestones.json").write_text(json.dumps({
+        "schema_version": 2, "total_unlocked": "private",
+        "unlocked_milestones": ["01", "02", "private", {"notes": "private"}], "completed_milestones": ["01"],
+        "unlock_dates": {"01": "2026-12-30T10:00:00", "02": {"notes": "private"}},
+        "completion_dates": {"01": "private"}}), encoding="utf-8")
+    with patch("tito.core.auth.get_user_email", return_value=None):
+        payload = SubmissionHandler(CLIConfig.from_project_root(tmp_path), MagicMock()).assemble_payload()
+    assert "private" not in json.dumps(payload)
+    sent = payload["milestone_progress"]
+    assert sent["unlocked_count"] == 2
+    assert [(m["id"], m["unlocked_at"], m["completed_at"]) for m in sent["unlocked_milestones"]] == [
+        ("01", "2026-12-30T10:00:00", None), ("02", None, None)]
+
+
+def test_a_damaged_old_milestone_record_does_not_stop_the_upload():
+    from tito.core.milestone_tracker import normalize
+    assert normalize({"completed_milestones": [{}, "01"]})["completed_milestones"] == ["01"]
+
+
+def test_true_is_not_a_count_of_synced_modules(tmp_path):
+    handler = SubmissionHandler(CLIConfig.from_project_root(tmp_path), MagicMock())
+    assert not handler._interpret_2xx(True, 1).ok
+    assert handler._interpret_2xx(1, 1).ok
+
+
+def test_error_text_with_brackets_is_shown_whole(capsys):
+    """Rich reads [draft] as formatting and crashes on [/b], so error text must be escaped."""
+    from rich.console import Console
+    from tito.commands.base import BaseCommand
+
+    class Broken(BaseCommand):
+        name = description = "broken"
+
+        def __init__(self):
+            self.console = Console(width=200)
+
+        def add_arguments(self, parser):
+            pass
+
+        def run(self, args):
+            raise RuntimeError("no such file: hw[draft]/a[/b].ipynb")
+
+    assert Broken().execute(MagicMock()) == 1
+    assert "hw[draft]/a[/b].ipynb" in capsys.readouterr().out
 
 
 def test_m8_health_after_completing_01_is_green(completed):

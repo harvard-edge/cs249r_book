@@ -13,6 +13,7 @@ IMPORTANT: This command preserves student work during updates:
 
 from __future__ import annotations
 
+from rich.markup import escape
 import subprocess
 from ...core import timeouts
 import shutil
@@ -201,7 +202,7 @@ class UpdateCommand(BaseCommand):
             # curl not found, fall back to urllib
             return self._get_latest_version_urllib()
         except Exception as e:
-            self.console.print(f"[dim]Error checking updates: {e}[/dim]")
+            self.console.print(f"[dim]Error checking updates: {escape(str(e))}[/dim]")
             return None, None
 
     def _get_latest_version_urllib(self) -> Tuple[Optional[str], Optional[str]]:
@@ -233,7 +234,7 @@ class UpdateCommand(BaseCommand):
 
             return self._extract_best_tag(tags)
         except Exception as e:
-            self.console.print(f"[dim]Couldn't check for updates: {e}[/dim]")
+            self.console.print(f"[dim]Couldn't check for updates: {escape(str(e))}[/dim]")
             return None, None
 
     def _compare_versions(self, current: str, latest: str) -> int:
@@ -297,7 +298,7 @@ class UpdateCommand(BaseCommand):
                 self.console.print(f"[dim]  ✓ Snapshot created at: {backup_root}[/dim]")
             return backup_root
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Could not create backup: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Could not create backup: {escape(str(e))}[/yellow]")
             return None
 
     def _download_latest(self, temp_dir: Path, tag_name: Optional[str] = None) -> bool:
@@ -346,7 +347,7 @@ class UpdateCommand(BaseCommand):
                 )
 
             if result.returncode != 0:
-                self.console.print(f"[red]Git clone failed: {result.stderr}[/red]")
+                self.console.print(f"[red]Git clone failed: {escape(str(result.stderr))}[/red]")
                 return False
 
             # Set sparse checkout to only get tinytorch/
@@ -360,7 +361,7 @@ class UpdateCommand(BaseCommand):
             )
 
             if result.returncode != 0:
-                self.console.print(f"[red]Sparse checkout failed: {result.stderr}[/red]")
+                self.console.print(f"[red]Sparse checkout failed: {escape(str(result.stderr))}[/red]")
                 return False
 
             return True
@@ -373,7 +374,7 @@ class UpdateCommand(BaseCommand):
             self.console.print("[red]Error: git not found[/red]")
             return False
         except Exception as e:
-            self.console.print(f"[red]Download error: {e}[/red]")
+            self.console.print(f"[red]Download error: {escape(str(e))}[/red]")
             return False
 
     def _update_directory(self, src: Path, dst: Path, name: str) -> bool:
@@ -410,7 +411,7 @@ class UpdateCommand(BaseCommand):
                 raise copy_err
 
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Could not update {name}/: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Could not update {name}/: {escape(str(e))}[/yellow]")
             return False
 
     def _update_file(self, src: Path, dst: Path, name: str) -> bool:
@@ -421,7 +422,7 @@ class UpdateCommand(BaseCommand):
                 self.console.print(f"[dim]  ✓ Updated {name}[/dim]")
             return True
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Could not update {name}: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Could not update {name}: {escape(str(e))}[/yellow]")
             return False
 
     def _update_tinytorch_package(self, src_pkg: Path, dst_pkg: Path) -> bool:
@@ -458,7 +459,7 @@ class UpdateCommand(BaseCommand):
 
             return True
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Could not update tinytorch package: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Could not update tinytorch package: {escape(str(e))}[/yellow]")
             return False
 
     def _reinstall_package(self) -> bool:
@@ -488,7 +489,7 @@ class UpdateCommand(BaseCommand):
                 "(raise the limit with TITO_TIMEOUT_INSTALL)[/yellow]")
             return False
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Warning: Could not reinstall package: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Warning: Could not reinstall package: {escape(str(e))}[/yellow]")
             return False
 
     def _verify_completed_modules(self) -> None:
@@ -546,7 +547,7 @@ class UpdateCommand(BaseCommand):
             self.console.print("[dim]  ✓ Version updated[/dim]")
             return True
         except Exception as e:
-            self.console.print(f"[yellow]  ⚠ Could not record the new version: {e}[/yellow]")
+            self.console.print(f"[yellow]  ⚠ Could not record the new version: {escape(str(e))}[/yellow]")
             return False
 
     def _say_unfinished(self) -> None:
@@ -616,7 +617,7 @@ class UpdateCommand(BaseCommand):
                     "started_at": datetime.now().isoformat(),
                 })
             except OSError as e:
-                self.console.print(f"[red]Could not write to .tito/ ({e}). Nothing was changed.[/red]")
+                self.console.print(f"[red]Could not write to .tito/ ({escape(str(e))}). Nothing was changed.[/red]")
                 return self.FAILED
 
             # Step 4: Update directories, individual files, and the tinytorch/ package
@@ -663,7 +664,7 @@ class UpdateCommand(BaseCommand):
                 self.console.print()
                 self.console.print(
                     f"[yellow]The new version is installed, but tito could not remove its "
-                    f"update-in-progress marker ({e}).[/yellow]\n"
+                    f"update-in-progress marker ({escape(str(e))}).[/yellow]\n"
                     f"[yellow]Delete this file yourself: {marker}[/yellow]\n"
                     "[dim]Until it is gone, `tito system update` will keep reinstalling.[/dim]")
                 return self.CLEANUP_FAILED
@@ -689,7 +690,7 @@ class UpdateCommand(BaseCommand):
         if problem:
             self.console.print(Panel(
                 f"[red]❌ Not updating {self.config.project_root}[/red]\n\n"
-                f"This folder is not a TinyTorch install: {problem}.\n"
+                f"This folder is not a TinyTorch install: {escape(str(problem))}.\n"
                 "Nothing was changed.\n\n"
                 "[dim]Run `tito system update` from inside your TinyTorch folder.[/dim]",
                 border_style="red"
@@ -715,7 +716,7 @@ class UpdateCommand(BaseCommand):
                 hold.enter_context(locked(self.config.project_root / ".tito" / self.UPDATE_LOCK))
             except OSError as e:
                 self.console.print()
-                self.console.print(f"[red]Could not start the update: another update may be running ({e}).[/red]")
+                self.console.print(f"[red]Could not start the update: another update may be running ({escape(str(e))}).[/red]")
                 self.console.print("[dim]Wait for it to finish, then run `tito system update` again.[/dim]")
                 return 1
 

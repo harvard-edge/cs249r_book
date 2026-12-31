@@ -27,6 +27,7 @@ from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -353,7 +354,7 @@ class ModuleTestCommand(BaseCommand):
         else:
             console.print("[red]✗ Phase 1 FAILED: Inline unit tests[/red]")
             if not verbose:
-                console.print(f"[dim]{output[:500]}...[/dim]" if len(output) > 500 else f"[dim]{output}[/dim]")
+                console.print(f"[dim]{escape(output[:500])}...[/dim]" if len(output) > 500 else f"[dim]{escape(output)}[/dim]")
             all_passed = False
 
         console.print()
@@ -555,7 +556,7 @@ class ModuleTestCommand(BaseCommand):
                 console.print()
                 for module_num in sorted(errors.keys()):
                     console.print(f"[red]Module {module_num}:[/red]")
-                    console.print(f"[dim]{errors[module_num][:500]}...[/dim]")
+                    console.print(f"[dim]{escape(str(errors[module_num])[:500])}...[/dim]")
                     console.print()
 
             return 1
@@ -592,7 +593,7 @@ class ModuleTestCommand(BaseCommand):
         normalized = normalize_module_number(args.module_number)
 
         if normalized not in module_mapping:
-            console.print(f"[red]Invalid module number: {args.module_number}[/red]")
+            console.print(f"[red]Invalid module number: {escape(str(args.module_number))}[/red]")
             console.print("Available modules: 01-20")
             return 1
 

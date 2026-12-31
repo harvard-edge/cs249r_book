@@ -2,6 +2,7 @@
 Base command class for TinyTorch CLI.
 """
 
+from rich.markup import escape
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace
 from typing import Optional
@@ -83,9 +84,9 @@ class BaseCommand(ABC):
             return self.run(args)
         except TinyTorchCLIError as e:
             logger.error(f"Command failed: {e}")
-            self.console.print(f"[red]❌ {e}[/red]")
+            self.console.print(f"[red]❌ {escape(str(e))}[/red]")
             return 1
         except Exception as e:
             logger.exception(f"Unexpected error in command {self.name}")
-            self.console.print(f"[red]❌ Unexpected error: {e}[/red]")
+            self.console.print(f"[red]❌ Unexpected error: {escape(str(e))}[/red]")
             return 1

@@ -10,6 +10,7 @@ import json
 from argparse import ArgumentParser, Namespace
 from typing import Optional
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -110,7 +111,7 @@ class ModuleResetCommand(BaseCommand):
 
         normalized = normalize_module_number(module_number)
         if normalized not in module_mapping:
-            console.print(f"[red]Invalid module number: {module_number}[/red]")
+            console.print(f"[red]Invalid module number: {escape(str(module_number))}[/red]")
             console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 
@@ -258,7 +259,7 @@ class ModuleResetCommand(BaseCommand):
         root = self.config.project_root
         record, problem = read_progress(root)
         if problem:  # don't overwrite a record we could not read
-            self.console.print(f"[yellow]⚠️  {problem}[/yellow]")
+            self.console.print(f"[yellow]⚠️  {escape(str(problem))}[/yellow]")
             return False
         mid = module_id(module_number)
         for key in ("started_modules", "completed_modules"):
@@ -281,7 +282,7 @@ class ModuleResetCommand(BaseCommand):
                 "completion_dates": {}
             }, indent=2), encoding='utf-8')
         except OSError as e:
-            self.console.print(f"[red]❌ Could not reset .tito/milestones.json: {e}[/red]")
+            self.console.print(f"[red]❌ Could not reset .tito/milestones.json: {escape(str(e))}[/red]")
             return False
         return True
 
@@ -312,7 +313,7 @@ class ModuleResetCommand(BaseCommand):
         normalized = normalize_module_number(module_number)
 
         if normalized not in module_mapping:
-            console.print(f"[red]Invalid module number: {module_number}[/red]")
+            console.print(f"[red]Invalid module number: {escape(str(module_number))}[/red]")
             console.print(f"Available modules: 01-{max(curriculum_mapping())}")
             return 1
 

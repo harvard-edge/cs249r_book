@@ -6,6 +6,7 @@ is the part of it whose folder is in src/ now. A missing folder is reported by
 name (missing_module_sources), never silently skipped.
 """
 
+from rich.markup import escape
 import itertools
 import shutil
 from dataclasses import dataclass
@@ -98,7 +99,7 @@ def back_up_student_notebook(project_root: Path, module_name: str, console,
         shutil.copyfile(notebook, backup)
         shutil.copystat(notebook, backup)
     except OSError as e:
-        console.print(f"[red]❌ Could not back up {notebook.name} ({e}); {unchanged}.[/red]")
+        console.print(f"[red]❌ Could not back up {notebook.name} ({escape(str(e))}); {unchanged}.[/red]")
         if backup is not None:
             try:
                 backup.unlink(missing_ok=True)  # our own empty or partial copy

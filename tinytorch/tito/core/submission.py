@@ -15,6 +15,7 @@ from typing import Dict, Any, Optional
 
 import certifi
 
+from rich.markup import escape
 from rich.console import Console
 from rich.prompt import Confirm
 from rich.table import Table
@@ -174,15 +175,18 @@ class SubmissionHandler:
             with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except (json.JSONDecodeError, IOError) as e:
-            self.console.print(f"[yellow]Warning: Could not read {path}: {e}[/yellow]")
+            self.console.print(f"[yellow]Warning: Could not read {path}: {escape(str(e))}[/yellow]")
             return {}
 
     def _format_milestones(self, local_data: Dict) -> list:
         """Transforms local milestone storage format to the API array format."""
+        from .progress import is_iso_time
         unlocked = local_data.get("unlocked_milestones", [])
         completed = local_data.get("completed_milestones", [])
-        unlock_dates = local_data.get("unlock_dates", {})
-        completion_dates = local_data.get("completion_dates", {})
+
+        def date(kind: str, m_id: str) -> Optional[str]:
+            when = local_data.get(kind, {}).get(m_id)
+            return when if is_iso_time(when) else None
 
         # Names come from the milestone registry so new milestones (e.g. 07)
         # are never reported as "Milestone NN".
@@ -192,13 +196,16 @@ class SubmissionHandler:
         }
 
         formatted = []
-        for m_id in unlocked:
+        # The file can be damaged or edited, so send only real milestones and real times.
+        for m_id in milestone_names:
+            if m_id not in unlocked:
+                continue
             formatted.append({
                 "id": m_id,
-                "name": milestone_names.get(m_id, f"Milestone {m_id}"),
-                "unlocked_at": unlock_dates.get(m_id),
+                "name": milestone_names[m_id],
+                "unlocked_at": date("unlock_dates", m_id),
                 "completed": m_id in completed,
-                "completed_at": completion_dates.get(m_id)
+                "completed_at": date("completion_dates", m_id)
             })
         return formatted
 
@@ -206,7 +213,7 @@ class SubmissionHandler:
         """
         Reads distinct local files and assembles the Unified Payload.
         """
-        from .progress import read_progress
+        from .progress import is_iso_time, read_progress
         progress_data = read_progress(self.config.project_root)[0]  # normalized module ids
         # Normalize through the milestone ledger so only milestones complete
         # under the per-part rule are reported (legacy files included).
@@ -214,12 +221,14 @@ class SubmissionHandler:
         milestone_data = normalize(self._read_json_safe(self.milestones_file))
 
         completed_modules = progress_data.get("completed_modules", [])
+        last_updated = progress_data.get("last_updated")
+        milestones = self._format_milestones(milestone_data)
 
         payload = {
             # user_id will be derived from the auth token on the backend,
             # but we can send a placeholder if needed for schema validation.
             "user_id": self.auth_handler.get_user_email() or "anonymous", # Using get_user_email from auth module
-            "timestamp": progress_data.get("last_updated", ""),
+            "timestamp": last_updated if is_iso_time(last_updated) else "",
             "version": "1.0",
             "module_progress": {
                 "total_modules": total_modules,
@@ -230,11 +239,11 @@ class SubmissionHandler:
             },
             "milestone_progress": {
                 "total_milestones": len(_milestone_registry()),
-                "unlocked_count": milestone_data.get("total_unlocked", 0),
-                "unlocked_milestones": self._format_milestones(milestone_data)
+                "unlocked_count": len(milestones),
+                "unlocked_milestones": milestones
             },
             "statistics": {
-                "current_streak_days": progress_data.get("streak", 0)
+                "current_streak_days": 0,  # tito does not calculate a streak yet
             }
         }
         return payload
@@ -284,7 +293,7 @@ class SubmissionHandler:
 
                 self.console.print(table)
         except Exception as e:
-            self.console.print(f"❌ [red]Error assembling payload: {e}[/red]")
+            self.console.print(f"❌ [red]Error assembling payload: {escape(str(e))}[/red]")
             return SyncResult(ok=False, error=f"payload assembly failed: {e}")
 
         if not is_retry:
@@ -320,7 +329,7 @@ class SubmissionHandler:
                         detail = error_resp.get('error', 'No message provided.')
                     except json.JSONDecodeError:
                         detail = response.read().decode('utf-8')[:200] + "..."
-                    self.console.print(f"   [dim red]Error details: {detail}[/dim red]")
+                    self.console.print(f"   [dim red]Error details: {escape(str(detail))}[/dim red]")
                     return SyncResult(ok=False, accepted=False, sent_modules=sent,
                                       error=f"HTTP {response.status}: {detail}")
 
@@ -340,19 +349,19 @@ class SubmissionHandler:
                 self.console.print("   Run 'tito community login --force' to refresh.")
                 return SyncResult(ok=False, error="unauthorized after refresh")
             else:
-                self.console.print(f"❌ [red]Upload failed (HTTP {e.code}): {e.reason}[/red]")
+                self.console.print(f"❌ [red]Upload failed (HTTP {e.code}): {escape(str(e.reason))}[/red]")
                 error_body = ""
                 try: # Attempt to read error body if available
                     error_body = e.read().decode('utf-8')
                     error_json = json.loads(error_body)
-                    self.console.print(f"   [dim red]Error details: {error_json.get('error', 'No message provided.')}[/dim red]")
+                    self.console.print(f"   [dim red]Error details: {escape(str(error_json.get('error', 'No message provided.')))}[/dim red]")
                 except (json.JSONDecodeError, Exception):
                     if error_body:
-                        self.console.print(f"   [dim red]Error details: {error_body[:200]}...[/dim red]")
+                        self.console.print(f"   [dim red]Error details: {escape(error_body[:200])}...[/dim red]")
             return SyncResult(ok=False, error=f"HTTP {e.code}: {e.reason}")
         except urllib.error.URLError as e:
             self.console.print(f"❌ [red]Network error:[/red] Could not connect to the server.")
-            self.console.print(f"   [dim]{e.reason}[/dim]")
+            self.console.print(f"   [dim]{escape(str(e.reason))}[/dim]")
             return SyncResult(ok=False, error=f"network error: {e.reason}")
         except TimeoutError:
             self.console.print("❌ [red]Network error:[/red] Connection timed out.")
@@ -371,7 +380,7 @@ class SubmissionHandler:
             self.console.print("✅ [green]Already up to date[/green] — no completed modules to sync yet.")
             return SyncResult(ok=True, accepted=True, synced_modules=0, sent_modules=0)
 
-        confirmed = isinstance(synced, int) and synced > 0
+        confirmed = isinstance(synced, int) and not isinstance(synced, bool) and synced > 0
         if confirmed:
             self.console.print("✅ [bold green]Sync successful![/bold green]")
             self.console.print(f"   Modules synced: {synced}")
@@ -379,7 +388,7 @@ class SubmissionHandler:
 
         # Accepted (2xx) but the server did not confirm persistence.
         self.console.print("⚠️  [yellow]Sync request accepted, but the server did not confirm your progress was saved.[/yellow]")
-        self.console.print(f"   [dim]Sent {sent} completed module(s); server reported synced_modules={synced!r}.[/dim]")
+        self.console.print(f"   [dim]Sent {sent} completed module(s); server reported synced_modules={escape(repr(synced))}.[/dim]")
         self.console.print("   [dim]Your dashboard may still show old progress. Re-run [bold]tito community sync[/bold];[/dim]")
         self.console.print(f"   [dim]if it persists, please report it at {ISSUE_URL}[/dim]")
         return SyncResult(ok=False, accepted=True, synced_modules=synced, sent_modules=sent,

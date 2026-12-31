@@ -478,7 +478,7 @@ The learning cycle for each module:
             return 1
         except Exception as e:
             logger.exception("Unexpected error in CLI")
-            print_error(f"Unexpected error: {e}")
+            print_error(f"Unexpected error: {escape(str(e))}")
             return 1
 
 def _enter_project_root(root: Path) -> None:

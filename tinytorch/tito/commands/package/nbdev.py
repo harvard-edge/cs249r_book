@@ -5,6 +5,7 @@ nbdev command for TinyTorch CLI: runs nbdev commands for notebook development.
 import subprocess
 from ...core import timeouts
 from argparse import ArgumentParser, Namespace
+from rich.markup import escape
 from rich.panel import Panel
 
 from ..base import BaseCommand
@@ -102,6 +103,6 @@ class NbdevCommand(BaseCommand):
             console.print(Panel(f"[green]✅ {label} succeeded![/green]",
                               title=f"{label} Success", border_style="green"))
         else:
-            console.print(Panel(f"[red]❌ {label} failed: {result.stderr}[/red]",
+            console.print(Panel(f"[red]❌ {label} failed: {escape(str(result.stderr))}[/red]",
                               title=f"{label} Error", border_style="red"))
         return result.returncode

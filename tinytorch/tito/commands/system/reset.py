@@ -16,6 +16,7 @@ import shutil
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
+from rich.markup import escape
 from rich.panel import Panel
 
 from ..base import BaseCommand
@@ -145,7 +146,7 @@ class SystemResetCommand(BaseCommand):
             if errors:
                 console.print(Panel(
                     f"[red]Reset completed with errors:[/red]\n\n" +
-                    "\n".join(f"  • {e}" for e in errors),
+                    "\n".join(f"  • {escape(str(e))}" for e in errors),
                     title="⚠️ Partial Reset",
                     border_style="yellow"
                 ))

@@ -5,6 +5,7 @@ Login, profile, and community status tools.
 """
 
 from argparse import ArgumentParser, Namespace
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich import box
@@ -138,7 +139,7 @@ class CommunityCommand(BaseCommand):
             try:
                 set_auto_sync_consent(allowed)
             except OSError as e:
-                self.console.print(f"[red]Could not save sync preference: {e}[/red]")
+                self.console.print(f"[red]Could not save sync preference: {escape(str(e))}[/red]")
                 return 1
             state = "enabled" if allowed else "disabled"
             self.console.print(f"[green]Automatic sync {state}.[/green]")

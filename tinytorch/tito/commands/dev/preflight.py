@@ -21,6 +21,7 @@ from typing import Dict, List, Tuple, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
@@ -416,7 +417,7 @@ class PreflightCommand(BaseCommand):
                 if verbose:
                     self.console.print(f"    [red]✗[/red] {name}")
                     if stderr:
-                        self.console.print(f"      [dim red]{stderr[:200]}[/dim red]")
+                        self.console.print(f"      [dim red]{escape(stderr[:200])}[/dim red]")
 
         return category
 
