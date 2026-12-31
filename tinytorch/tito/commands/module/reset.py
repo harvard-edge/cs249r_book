@@ -263,6 +263,7 @@ class ModuleResetCommand(BaseCommand):
         mid = module_id(module_number)
         for key in ("started_modules", "completed_modules"):
             record[key] = [m for m in record[key] if m != mid]
+        record["completion_dates"].pop(mid, None)
         for key in ("last_worked", "last_completed"):  # else resume/next step point at it
             if record.get(key) == mid:
                 record[key] = None
