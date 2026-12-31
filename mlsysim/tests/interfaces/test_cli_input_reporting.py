@@ -27,6 +27,8 @@ def test_brackets_in_names_are_printed_literally(tmp_path):
     assert bad.exit_code == 1 and "[/b]" in bad.stderr
     bad = runner.invoke(app, ["-o", "markdown", "eval", "[/b]", "H100"])
     assert bad.exit_code == 1 and "[/b]" in bad.stderr
+    missing = runner.invoke(app, ["-o", "markdown", "eval", "plan[draft].yaml"])
+    assert missing.exit_code == 1 and "plan[draft].yaml" in missing.stderr
 
 
 def test_flags_cannot_silently_lose_to_a_plan_file(tmp_path):
