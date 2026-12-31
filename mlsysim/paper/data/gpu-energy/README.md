@@ -29,8 +29,10 @@ below are ranges over the configurations in `summary.csv`. Ratios are estimate
 over measured energy per unit of work.
 
 - **Instrument.** On both GPUs the energy counter and the power reading change
-  every 100 ms. Integrated polled power agrees with the counter within 10%
-  (`sampled_over_counter` 0.91–1.04).
+  every 100 ms. Over decode and training, integrated polled power agrees with
+  the counter within 4% (`sampled_over_counter` 0.98–1.04). Over prefill, which
+  is derived from both measured generations (see Protocol), it agrees within 12%
+  (0.89–0.99).
 - **Idle power** with the workload resident is 21% of TDP on both GPUs
   (H100 146–150 W, A100 82–86 W). The proportional rule assumes 30%.
 - **Decode** draws 69–77% of TDP on the H100 and 75–85% on the A100, while its
@@ -38,21 +40,25 @@ over measured energy per unit of work.
   utilization, so over the measured time it gives 0.40–0.44 of the measured
   decode energy. TDP over the measured time gives 1.18–1.44.
 - **Prefill** above one 128-token prompt ends every trial at the power cap (the
-  clock-event reasons report the software power cap). On the H100 it draws
-  96–99% of TDP, and on both GPUs TDP over the measured time is within 8% of the
-  meter (0.92–1.04). For a single 128-token prompt, engine overhead dominates and
-  TDP overstates energy by up to 1.68×.
+  clock-event reasons report the software power cap). On both GPUs TDP over the
+  measured time is within 9% of the meter (0.92–1.01). On the H100 prefill draws
+  99–102% of TDP. Prefill power is the corrected energy over the corrected time
+  (see Protocol), so its average can come out above the power limit, and it is
+  less certain than the power of a measured phase, most of all for short
+  prefills. For a single 128-token prompt the H100 draws 58% of TDP, and TDP
+  overstates its energy by 1.83×. The A100's corrected prefill there averages
+  101% of TDP, and TDP gives 0.99 of its energy.
 - **Training** (ResNet-50) draws 89% of TDP on the H100 and 94% on the A100. TDP
   over the measured time gives 1.07–1.13, and the proportional rule 0.43–0.47.
 - **Time model.** `ServingModel`'s decode step is 0.58–0.67 of the measured one.
-  Its TTFT at batch 16 or with 2,048-token prompts is 1.07–1.69 of measured,
+  Its TTFT above one 128-token prompt is 1.17–1.71 of the measured prefill,
   because these prefills run at a higher utilization than the declared 0.5
   efficiency.
 - **Errors that cancel.** TDP over the modeled time gives 0.77–0.91 for decode
   only because a step time 33–42% too short meets a power 18–44% too high. The
   proportional rule over the modeled time gives 0.26–0.30.
 - **Device choice.** The H100 uses less energy per prefill above one 128-token
-  prompt (the A100 uses 43–47% more) and per training step (the A100 uses 11%
+  prompt (the A100 uses 46–53% more) and per training step (the A100 uses 11%
   more). The A100 uses less per decode step in five of six configurations (the
   H100 uses 4–10% more). In 10 of 13
   configurations the same device wins on every pairing of one H100 and one A100
@@ -95,6 +101,14 @@ After the four tests were measured, the analysis was changed to stop when raw
 records are missing and never to write or accept a summary with no rows. Its
 output on the committed runs differs only in the script hash that
 `summary.provenance.json` records.
+On 2026-12-31 the analysis was changed to take vLLM's extra decode step out of
+prefill (see Protocol). Every prefill row of the four tests changed, and so did
+the comparisons built from them. The figures above are the corrected ones.
+Decode, training and idle rows did not change. The runner and
+`gpu_energy_protocol.py` are hashed in every run manifest, so they were not
+edited, and their docstrings still call the one-token generation a prefill.
+The protocol's docstring also still says a full generation is one prefill plus
+`output_tokens - 1` decode steps.
 
 The committed runs came from three launches on 2026-11-12:
 
@@ -149,14 +163,33 @@ on any platform.
   does not show whether the refresh rate changes under load.
 - **Phases**: each trial measures an idle phase with the workload resident, then
   the workload. Language models record two phases, each repeated until it lasts
-  at least `phase_min_seconds`: one-token generations (`prefill`, which is TTFT
-  for the whole batch) and full generations of `output_tokens` tokens
-  (`generate`). A full generation is one prefill plus `output_tokens - 1` decode
-  steps, so the analysis takes a decode step as (generation − one-token
-  generation) / (`output_tokens` − 1), in time and in energy, using the same
-  trial's prefill. This is how NIM defines ITL, (e2e latency − TTFT) /
-  (output tokens − 1), and decode never includes TTFT. ResNet-50: unmeasured
-  warm-up steps, then `steps` training steps.
+  at least `phase_min_seconds`: one-token generations (the `prefill` phase) and
+  full generations of `output_tokens` tokens (`generate`). vLLM 0.6.4.post1
+  processes each step's output asynchronously by default, so it finds that a
+  request has finished one step late, runs one more decode step for it, and
+  discards that step's output. A one-token generation is therefore one prefill
+  plus one decode step, and a full generation is one prefill plus
+  `output_tokens` decode steps. The analysis takes a decode step as
+  (generation − one-token generation) / (`output_tokens` − 1), in time and in
+  energy, from the same trial, as NIM defines ITL: (e2e latency − TTFT) /
+  (output tokens − 1). The extra step cancels in this difference, and decode
+  never includes TTFT. ResNet-50: unmeasured warm-up steps, then `steps`
+  training steps.
+- **Prefill correction**: prefill is the one-token generation minus one decode
+  step of the same trial, in time and in energy. This is the work
+  `ServingModel`'s TTFT models, and it still includes the engine's work per
+  call. The extra step runs right after prefill, at the shortest context, so for
+  the dense models it takes slightly less than the average step that is
+  subtracted. From the decode steps at 128 and 2,048 prompt tokens, this
+  understates prefill time and energy in the summary rows by at most 0.4% for
+  Llama-3.1-8B (0.7% for a single board) and 1.6% for Llama-2. Mixtral-8x7B's
+  moves by at most 0.1% either way. Eager mode on a CUDA device,
+  `disable_async_output_proc`, a `pipeline_parallel_size` above 1, a
+  `speculative_model`, a `device` other than CUDA, TPU, XPU or HPU, and the
+  `embedding` task turn asynchronous output processing off, and the analysis
+  then subtracts nothing. No plan turns any of them on. The analysis stops with
+  an error for multi-step scheduling (`num_scheduler_steps` above 1) and for
+  records from any other vLLM version.
 - **Weights**: `NousResearch/Meta-Llama-3.1-8B`, an ungated mirror of
   `meta-llama/Llama-3.1-8B`, used under the Llama 3.1 Community License. At the
   pinned revisions its config, generation config, tokenizer, and weight index are

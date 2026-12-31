@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_energy_protocol as protocol  # noqa: E402
-from analyze_gpu_energy import MISSING_RAW, RawRecordsMissing  # noqa: E402
+from analyze_gpu_energy import MISSING_RAW, RawRecordsMissing, trial_summary  # noqa: E402
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 BOARDS = "gpu-energy-boards"
@@ -84,7 +84,7 @@ def run_rows(root: Path, test: str, keys: set[tuple]) -> list[dict]:
                 key = _key(plan, config, phase)
                 if key not in keys:
                     continue
-                summaries = [protocol.reported_summary(r, phase, config) for r in records]
+                summaries = [trial_summary(plan, r, phase, config) for r in records]
                 joules = sum(s["energy_j"] / s["units"] for s in summaries) / len(summaries)
                 seconds = sum(s["seconds"] / s["units"] for s in summaries) / len(summaries)
                 rows.append({

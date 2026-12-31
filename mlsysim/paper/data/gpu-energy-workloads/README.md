@@ -85,25 +85,31 @@ The plan declared four questions. The answers:
 3. **Device choice.** `device_choice.csv` has 37 comparisons: prefill and
    decode for the six configurations of each dense model on three GPUs, plus
    ResNet-50 training. Over all 37, TDP over the measured time picks the
-   meter's device 35 times, the proportional rule over the measured time 36
-   times, and each modeled-time estimate 23 times. In 30 of the 37 the same
-   device wins on every pairing of one board per GPU, and in all 30 it is the
-   H200. The other seven are prefill comparisons where the H100 and the H200
-   are within 0.17–1.8% of each other. On the 30:
-   - TDP over the measured time picks the meter's device 29 times. The
-     exception is Llama-2-7B prefill at batch 1 with a 128-token prompt,
-     where it picks the A100.
-   - The proportional rule over the measured time picks it all 30 times.
+   meter's device 28 times, the proportional rule over the measured time 30
+   times, and each modeled-time estimate 24 times. In 25 of the 37 the same
+   device wins on every pairing of one board per GPU, and in all 25 it is the
+   H200. The other 12 are prefill comparisons in which the H200 and the H100
+   are the two lowest. In ten of them the two are within 0.25–1.4% of each
+   other. In the other two, a single 128-token prompt with Llama-3.1-8B and
+   with Llama-2-13B, the H100 uses 12% more on average, but one H100 board
+   uses 0.3–0.4% less than one H200 board. On the 25:
+   - TDP over the measured time picks the meter's device 23 times. The
+     exceptions are Llama-2-7B prefill at batch 1 with a 128-token prompt,
+     where it picks the A100, and Llama-2-13B prefill at batch 8 with
+     128-token prompts, where the H100 is 0.6% faster and it picks the H100.
+   - The proportional rule over the measured time picks it 24 times. It also
+     picks the H100 for Llama-2-13B prefill at batch 8 with 128-token prompts.
    - Both modeled-time estimates favor the H200 for a single 128-token prompt
-     on each dense model. Reading the weights takes longer on the H100.
+     on each dense model. Of these three prefill comparisons only Llama-2-7B's
+     is among the 25. Reading the weights takes longer on the H100.
      At the other prompt lengths and batches, compute limits the modeled
      prefill time on both boards. They share the same FP16 compute peak,
      dispatch cost, power rating, and assumed efficiency, so the energy
      estimates tie. The analysis selects the first device in the plan on a tie.
-     Among the 30 comparisons where every board pairing favors the H200,
-     this tie rule accounts for all nine misses by the proportional model
-     and eight by the rated-power model. The latter favors the A100 on
-     ResNet-50 training. In these nine comparisons, the H200 draws 1.6–6.8%
+     Among the 25 comparisons where every board pairing favors the H200,
+     this tie rule accounts for all six misses by the proportional model
+     and five by the rated-power model. The latter favors the A100 on
+     ResNet-50 training. In these six comparisons, the H200 draws 1.1–6.8%
      less energy per unit of work than the H100.
 4. **Mixtral-8x7B** (H200 only). The pattern depends on the batch size:
    - At batch 1, the modeled decode step is 1.68 of the measured one.
@@ -117,17 +123,21 @@ The plan declared four questions. The answers:
    - At batch 8 and 16, the modeled step is 0.68–0.94 of the measured one,
      and TDP over the modeled time gives 0.70–0.99, close to the dense
      models' 0.63–0.99.
-   - The modeled prefill is 0.38–0.55 of the measured one above one 128-token
-     prompt, and 0.15 at one 128-token prompt. `ServingModel` counts prefill
+   - The modeled prefill is 0.46–0.56 of the measured one above one 128-token
+     prompt, and 0.19 at one 128-token prompt. `ServingModel` counts prefill
      FLOPs over the 12.9B active parameters, as `decode_step` does, so the
      modeled time and the utilization use the same FLOP count, as for the
      dense models.
 
 **Prefill.** For the dense models above one 128-token prompt, prefill draws
-96–99.5% of TDP on the H100 and 97–99% on the H200. On the A100 it draws
-96–98%, apart from the Llama-2-7B rows. They are the only rows that include the
-500 W board, and they draw 104–109% of the 400 W TDP. TDP over the measured time
-gives 0.92–1.04 of the measured energy, as in `../gpu-energy/`.
+99–104% of TDP on the H100 and 98–102% on the H200. On the A100 it draws
+97–99%, apart from the Llama-2-7B rows. They are the only rows that include the
+500 W board, and they draw 108–110% of the 400 W TDP. Prefill power is the
+corrected energy over the corrected time (see `../gpu-energy/README.md`), so
+its average can come out above the power limit, as on the H100 and the H200
+here, and it is less certain than the power of a measured phase, most of all
+for short prefills. TDP over the measured time gives 0.91–1.03 of the measured
+energy, close to the 0.92–1.01 of `../gpu-energy/`.
 
 **Idle** power with the workload resident is 18–21% of TDP on every GPU. The
 proportional rule assumes 30%.
@@ -139,11 +149,11 @@ again on new boards, with the new seed. The ratios below compare the two
 
 - **A100.** The earlier pair of boards had 400 W and 500 W limits, and both
   new boards have 400 W. Energy per unit of work is within 1% of the earlier
-  measurement for decode and training. For prefill it is 0.93–1.03 of it, and
-  the time is 3–6% longer. That fits the first test, where the 500 W board
+  measurement for decode and training. For prefill it is 0.93–1.05 of it, and
+  the time is 3–10% longer. That fits the first test, where the 500 W board
   ran large prefill faster for more energy.
-- **H100.** Energy per unit of work is 0.91–0.98 of the earlier measurement.
-  The time is 2–3% shorter for Llama-3.1-8B and 0.6% shorter for training.
+- **H100.** Energy per unit of work is 0.91–0.99 of the earlier measurement.
+  The time is 2–4% shorter for Llama-3.1-8B and 0.6% shorter for training.
 
 For Llama-3.1-8B decode, the H100's energy relative to the A100's is 5–9% lower
 than in `../gpu-energy/` in all six configurations. Three comparisons change
@@ -218,6 +228,10 @@ measurement.
 - The runner gets its configurations in plan order, as in `../gpu-energy/`.
   The committed runs listed training first. The runner measures training first
   either way, so only the command recorded in the manifest differs.
+
+On 2026-12-31 the analysis was changed to take vLLM's extra decode step out of
+prefill, as `../gpu-energy/README.md` describes. The prefill figures above are
+the corrected ones.
 
 ## Running the measurements
 
