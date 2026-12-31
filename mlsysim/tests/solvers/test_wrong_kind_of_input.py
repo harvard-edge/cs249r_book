@@ -9,6 +9,8 @@ from mlsysim.core._validation import (
     validate_positive,
     validate_range,
 )
+from mlsysim.engine.solvers._decode import validate_decoder
+from mlsysim.models.types import TransformerWorkload
 from mlsysim.physics.serving import calc_speculative_expected_tokens
 from mlsysim.solvers import (
     ContinuousBatchingModel,
@@ -78,3 +80,17 @@ def test_true_is_not_a_number(check):
 def test_true_is_refused_before_it_is_converted_to_one(solve):
     with pytest.raises(ValueError, match="must be (a number|numbers)"):
         solve()
+
+
+def test_every_registered_encoder_is_refused_and_every_decoder_is_accepted():
+    encoders = {"BERT_Base", "BERT_Large", "DistilBERT"}
+    models = {name: getattr(Models.Language, name) for name in dir(Models.Language) if not name.startswith("_")}
+    transformers = {name: model for name, model in models.items() if isinstance(model, TransformerWorkload)}
+    assert encoders < set(transformers)
+    refused = set()
+    for name, model in transformers.items():
+        try:
+            validate_decoder(model)
+        except ValueError:
+            refused.add(name)
+    assert refused == encoders
