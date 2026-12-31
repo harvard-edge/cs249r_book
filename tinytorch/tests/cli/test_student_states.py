@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tito.core.config import CLIConfig
+from tito.core.progress import read_progress
 from tito.core.submission import SubmissionHandler
 
 from .student_tree import StudentTree, assert_clean
@@ -331,6 +332,17 @@ def test_m8_completion_date_is_recorded_and_uploaded(completed):
     with patch("tito.core.auth.get_user_email", return_value="student@example.com"):
         payload = SubmissionHandler(config, MagicMock()).assemble_payload()
     assert payload["module_progress"]["completion_dates"] == dates
+
+
+@pytest.mark.parametrize("bad", [{"notes": "private"}, ["x"], 42, None, "yesterday"])
+def test_only_real_times_are_kept_as_completion_dates(tmp_path, bad):
+    """Sync uploads these values, so a damaged record must not send anything else."""
+    record = {"completed_modules": ["01", "02"], "completion_dates": {"01": bad, "02": "2026-12-30T10:00:00"}}
+    (tmp_path / ".tito").mkdir()
+    (tmp_path / ".tito" / "progress.json").write_text(json.dumps(record), encoding="utf-8")
+    cleaned = read_progress(tmp_path)[0]
+    assert cleaned["completed_modules"] == ["01", "02"]
+    assert cleaned["completion_dates"] == {"02": "2026-12-30T10:00:00"}
 
 
 def test_m8_health_after_completing_01_is_green(completed):
