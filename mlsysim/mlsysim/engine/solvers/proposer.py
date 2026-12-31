@@ -144,6 +144,9 @@ class VlaEvaluationModel(ForwardModel):
         >>> result.decode_steps == 0 and result.t_total == result.t_prefill
         True
         """
+        # Robot policies are EmbodiedWorkloads, which record no per-inference work to check.
+        if getattr(model, "inference_flops_tokens", 1) != 1:
+            raise ValueError(f"{model.name}: decoding action tokens requires per-token inference_flops")
         if getattr(model, "kv_lora_rank", None) is not None or model.effective_compute_parameters != model.parameters:
             raise ValueError("VlaEvaluationModel requires a dense backbone with expanded key/value heads.")
         # Attention operates on the concatenated heads, which can differ in width

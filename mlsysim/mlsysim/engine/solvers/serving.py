@@ -70,7 +70,7 @@ from ...physics.serving import calc_speculative_expected_tokens
 from ...physics.memory import calc_capped_exponential_scale, _storage_bytes
 from ...hardware.types import HardwareNode
 from .base import BaseOptimizer, ForwardModel
-from ._decode import decode_step as _decode_step
+from ._decode import decode_step as _decode_step, validate_decoder as _validate_decoder
 from ...core._validation import (
     validate_count,
     validate_nonnegative,
@@ -78,14 +78,6 @@ from ...core._validation import (
     validate_range,
 )
 from mlsysim.core._rounding import exceeds, floor_count
-
-
-def _validate_decoder(model: TransformerWorkload) -> None:
-    """Decode needs a transformer whose work is measured per token."""
-    if not isinstance(model, TransformerWorkload):
-        raise TypeError("model must be a TransformerWorkload for autoregressive serving")
-    if model.inference_flops is not None and model.inference_flops_tokens != 1:
-        raise ValueError(f"{model.name}: autoregressive serving requires per-token inference_flops")
 
 
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
@@ -1041,6 +1033,7 @@ class ContinuousBatchingModel(ForwardModel):
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
         if mean_request_tokens is None:
             mean_request_tokens = max_seq_len
+        validate_positive(mean_request_tokens, "mean_request_tokens")
         if not 0 < mean_request_tokens <= max_seq_len:
             raise ValueError(f"mean_request_tokens ({mean_request_tokens}) must be in (0, max_seq_len={max_seq_len}]")
         mean_request_tokens = float(mean_request_tokens)
@@ -1307,6 +1300,7 @@ class WeightStreamingModel(ForwardModel):
 
         if phase not in ("prefill", "decode"):
             raise ValueError("phase must be 'prefill' or 'decode'")
+        _validate_decoder(model)
         validate_count(seq_len, "seq_len")
         validate_count(batch_size, "batch_size")
         validate_positive(efficiency, "efficiency")
@@ -1509,6 +1503,7 @@ class TailLatencyModel(ForwardModel):
         from ...core._validation import validate_nonnegative
 
         validate_nonnegative(service_time_cv, "service_time_cv")
+        validate_nonnegative(service_latency_ms, "service_latency_ms")
         from ...physics import calc_queue_latency_mmc
 
         # Queueing formulas work in rates: a 100 ms request is 10 requests per second.

@@ -19,6 +19,14 @@ from ...models.types import TransformerWorkload
 from ..calibration import FRAMEWORK_LAYER_TAX_MS
 
 
+def validate_decoder(model: TransformerWorkload) -> None:
+    """Decode needs a transformer whose work is measured per token."""
+    if not isinstance(model, TransformerWorkload):
+        raise TypeError("model must be a TransformerWorkload for autoregressive serving")
+    if model.inference_flops_tokens != 1:
+        raise ValueError(f"{model.name}: autoregressive serving requires per-token inference_flops")
+
+
 @dataclass(frozen=True)
 class DecodeStep:
     """Arithmetic, memory, and overhead times for a batch of decode queries.

@@ -454,6 +454,8 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     >>> calc_speculative_expected_tokens(0.5, 4) > calc_speculative_expected_tokens(0.5, 2)
     True
     """
+    if isinstance(acceptance, bool):
+        raise ValueError(f"acceptance must be a number, got {acceptance}")
     a = float(acceptance)
     if not 0 <= a <= 1:
         raise ValueError("acceptance must be in [0, 1]")

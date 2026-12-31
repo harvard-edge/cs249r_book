@@ -397,6 +397,8 @@ def calc_vla_inference_latency(
     m_w = _ensure_unit(weight_memory, ureg.byte, "weight_memory")
     pi = _ensure_unit(peak_flops, ureg.flop / ureg.second, "peak_flops")
     bw = _ensure_unit(memory_bandwidth, ureg.byte / ureg.second, "memory_bandwidth")
+    if isinstance(input_tokens, bool) or isinstance(action_tokens, bool):
+        raise ValueError("input_tokens and action_tokens must be numbers")
     s_in = int(input_tokens)
     d = int(action_tokens)
     if s_in < 1 or d < 1:

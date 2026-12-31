@@ -32,9 +32,10 @@ from ..results import (
 from ...core.units import ureg, Q_, resolve_precision
 from ...core.types import Quantity
 from ...core._validation import validate_count, validate_positive, validate_range
-from ...models.types import Workload
+from ...models.types import SSMWorkload, Workload
 from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
+from ._decode import validate_decoder
 from .base import BaseSolver, ForwardModel
 
 
@@ -884,6 +885,11 @@ class DecodeBoundModel(ForwardModel):
         from ...physics.performance import calc_bottleneck
         from ...physics.transformer import calc_transformer_decode_flops
 
+        # A state-space model also emits one token per step, so only its work count needs no check.
+        if not isinstance(model, SSMWorkload):
+            validate_decoder(model)
+        validate_count(batch_size, "batch_size")
+        validate_count(tp_size, "tp_size")
         precision, _ = resolve_precision(precision)
         # tp_size: each device holds a 1/tp_size resident weight
         # shard while arithmetic executes effective_compute_parameters (active MoE params).

@@ -52,9 +52,9 @@ def print_error(title: str, message: str, output_format: str = "text"):
         # If in JSON mode, we still print the error to stdout so the script can parse the failure reason
         print(json.dumps({"status": "error", "title": title, "reason": message}))
     elif output_format == "markdown":
-        console_err.print(f"**{title}**\n\n{escape_markup(message)}")
+        console_err.print(f"**{escape_markup(title)}**\n\n{escape_markup(message)}")
     else:
-        console_err.print(Panel(escape_markup(message), title=f"[bold red]{title}[/bold red]", border_style="red"))
+        console_err.print(Panel(escape_markup(message), title=f"[bold red]{escape_markup(title)}[/bold red]", border_style="red"))
 
 def print_warning(message: str):
     """Warnings ALWAYS go to stderr so they don't break JSON pipes."""
@@ -299,7 +299,7 @@ def render_optimization(opt_name: str, opt_result, output_format: str, violation
 
     table.add_row("[bold green]Best Configuration[/bold green]", "")
     for k, v in best_cfg.items():
-        table.add_row(f"  • {k.replace('_', ' ').title()}", f"{v}")
+        table.add_row(f"  • {k.replace('_', ' ').title()}", escape_markup(f"{v}"))
 
     table.add_row("", "")
     table.add_row(f"[italic gray]Searched {searched} configurations.[/italic gray]", "")

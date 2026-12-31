@@ -1,8 +1,8 @@
 """Which inputs make sense before a solver starts computing.
 
 Start with ``validate_count`` for discrete choices such as the number of devices.
-For continuous inputs, ``_finite_magnitude`` rejects infinities and NaNs before
-the bounds checks. Neither a less-than nor a greater-than comparison catches NaN. Continuous
+For continuous inputs, ``_finite_magnitude`` rejects booleans, infinities, and NaNs
+before the bounds checks. Neither a less-than nor a greater-than comparison catches NaN. Continuous
 validators check the magnitude of a quantity and raise ``ValueError`` for nonfinite or
 out-of-range values. Supply bounds in the input units. Only when both bounds lie within the unit
 interval does ``validate_range`` convert percentages to fractions.
@@ -29,6 +29,8 @@ def validate_zero_stage(stage: int) -> None:
 
 def _finite_magnitude(val, name: str):
     mag = getattr(val, 'magnitude', val)
+    if isinstance(mag, bool):
+        raise ValueError(f"{name} must be a number, got {val}")
     if not math.isfinite(mag):
         raise ValueError(f"{name} must be finite, got {val}")
     return mag

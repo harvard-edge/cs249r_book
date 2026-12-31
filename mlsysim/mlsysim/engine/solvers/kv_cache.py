@@ -29,8 +29,9 @@ from ..results import (
     PausedKvStateResult,
     PrefixRebuildResult,
 )
+from ._decode import validate_decoder
 from .base import ForwardModel
-from ...core._validation import validate_nonnegative, validate_positive
+from ...core._validation import validate_count, validate_nonnegative, validate_positive
 from ...core.types import Quantity
 from ...core.units import resolve_precision
 from ...physics.memory import (
@@ -320,6 +321,9 @@ class PrefixRebuildModel(ForwardModel):
         ...     0.5).rebuild_time.magnitude > 0
         True
         """
+        validate_decoder(workload)
+        validate_count(prefix_tokens, "prefix_tokens")
+        validate_count(suffix_tokens, "suffix_tokens")
         n_params = workload.parameters.to("count").magnitude
         active = workload.effective_compute_parameters
         linear = calc_transformer_decode_flops(active, prefix_tokens)
