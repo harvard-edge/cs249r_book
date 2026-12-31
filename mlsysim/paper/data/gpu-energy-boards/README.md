@@ -50,11 +50,11 @@ The plan declared four questions. The answers:
    boards of this test differ by:
    - decode: 2.7–5.8% on the H100, 6.0–7.4% on the A100 and 13.1–15.6% on the
      H200.
-   - prefill above one 128-token prompt: 1.4–4.6% on the H100, 1.7–2.4% on
-     the A100 and 3.4–5.9% on the H200. For one 128-token prompt, where the
+   - prefill above one 128-token prompt: 1.4–4.9% on the H100, 1.3–2.4% on
+     the A100 and 3.2–5.2% on the H200. For one 128-token prompt, where the
      engine's work on the host is a large part of each prefill, the time per
-     prefill differs by 81% between H100 runs (16.6–30.0 ms) and by 43%
-     between H200 runs, and the energy by 18.5% and 27%.
+     prefill differs by 133% between H100 runs (9.3–21.8 ms) and by 65%
+     between H200 runs, and the energy by 30% and 33%.
    - ResNet-50 training: 3.6% on the H100, 2.7% on the A100 and 11.8% on the
      H200.
 
@@ -62,9 +62,11 @@ The plan declared four questions. The answers:
    prompts, the decode spread is 7.7–10.9% on six H100 boards and 10.3–11.3%
    on six A100 boards. Its 500 W A100 board is the lowest A100 board in every
    decode configuration.
-2. **The seed.** On the A100 and the H200, every run of
-   `../gpu-energy-workloads/` (seed 2198) falls inside the range of the runs
-   measured with seed 2193. That range includes the 500 W board on the A100.
+2. **The seed.** On the H200, every run of `../gpu-energy-workloads/` (seed
+   2198) falls inside the range of the runs measured with seed 2193. On the
+   A100, 25 of the 26 seed-2198 run values do, and the other, prefill of one
+   128-token prompt, is 0.5% above it. That range includes the 500 W board on
+   the A100.
    On the H100, 12 of the 26 seed-2198 run values fall below it, by 0.1–2.1%,
    and none above. Measured the same day, the seed-2198 runs average 1.2–4.1%
    below this test's runs in every decode configuration on all three GPUs.
@@ -111,16 +113,19 @@ The plan declared four questions. The answers:
      picks the H100 on an exact tie with the H200.
 
    Prefill does not repeat. Here no GPU wins on every pairing in prefill. The
-   H200 is lowest on average, and the next GPU uses 0.4–6.8% more. In
-   `../gpu-energy-workloads/` the H200 won Llama-3.1-8B prefill on every pairing
-   at batch 1 and batch 8 with 128-token prompts. In `../gpu-energy-seeds/`, on
-   four other boards per GPU, it wins five of six prefill comparisons on every
-   pairing with seed 2193, and four of six with seed 2198. TDP over the measured
-   time picks a GPU other than the lowest on average in three of the six prefill
-   comparisons here: the A100 at batch 1 with 128-token prompts, and the H100 at
-   batch 8 and batch 16 with 2,048-token prompts. Both modeled-time estimates
-   favor the H200 for a single 128-token prompt, where reading the weights
-   limits the H100. The two boards tie in the remaining prefill estimates.
+   H200 is lowest on average, and the next GPU uses 0.2–2.1% more. In
+   `../gpu-energy-workloads/` no GPU wins Llama-3.1-8B prefill on every pairing
+   either. In `../gpu-energy-seeds/`, on four other boards per GPU, the H200
+   wins two of six prefill comparisons on every pairing with seed 2193 and one
+   of six with seed 2198, all at batch 1. Two more miss only because one H200
+   board uses 0.012% or 0.016% more than one H100 board: seed 2193 at batch 8
+   with 2,048-token prompts, and seed 2198 at batch 8 with 128-token prompts.
+   TDP over the measured time picks a GPU other than the lowest on average in
+   three of the six prefill comparisons here: the A100 at batch 1 with 128-token
+   prompts, and the H100 at batch 8 and batch 16 with 2,048-token prompts. Both
+   modeled-time estimates favor the H200 for a single 128-token prompt, where
+   reading the weights limits the H100. The two boards tie in the remaining
+   prefill estimates.
 
 **Idle** power with the workload resident is 18.5–22% of TDP.
 
@@ -153,6 +158,8 @@ written. Every run manifest records the plan's SHA-256, which matches
 and the launcher includes the changes its README lists after its last run.
 `compare_gpu_energy_boards.py` was changed after these runs, to match whole
 workload entries, to report the runs it excludes and to stop when raw records
-are missing. Its output on these data is the same as that of the version
-written before the runs. The protocol, the
-boundary and the summary columns are described in `../gpu-energy/README.md`.
+are missing. Its output on these data was the same as that of the version
+written before the runs. On 2026-12-31 it and the analysis were changed to take
+vLLM's extra decode step out of prefill, which changes every prefill row. The
+protocol, that correction, the boundary and the summary columns are described
+in `../gpu-energy/README.md`.

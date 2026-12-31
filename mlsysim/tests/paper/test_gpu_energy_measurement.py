@@ -85,15 +85,25 @@ def _phase(t0, seconds, start_mj, units=1, watts=None, joules=None):
 
 def _decode_record(trial, warmup=False, status="ok", decode_seconds=10.0, uuid=UUID, config_id="llama-b1",
                    device_name="NVIDIA H100 80GB HBM3", prefill_watts=500.0, decode_watts=350.0):
-    """One-token calls take 0.01 s (5 J at 500 W). A full call adds 100 decode steps (350 W by default)."""
+    """A prefill takes 0.01 s (5 J at 500 W) and 100 decode steps take ``decode_seconds`` (350 W by default).
+
+    As in vLLM with asynchronous output processing, every call runs one more decode step after its last
+    token. So a one-token call is a prefill plus one step, and a full call is a prefill plus 101 steps.
+    """
+    step_s = decode_seconds / 100
+    one_s, one_j = 0.01 + step_s, prefill_watts * 0.01 + decode_watts * step_s
+    full_s, full_j = one_s + decode_seconds, one_j + decode_watts * decode_seconds
     idle = _phase(0.0, 5.0, 1_000_000, watts=80.0)
-    prefill = _phase(5.0, 3.0, idle["energy_mj_end"], units=300, watts=prefill_watts)
-    generate = _phase(8.0, 0.01 + decode_seconds, prefill["energy_mj_end"], units=1,
-                      joules=prefill_watts * 0.01 + decode_watts * decode_seconds)
-    samples = [[t / 10, 80_000.0 if t < 50 else 500_000.0 if t < 80 else 350_000.0]
-               for t in range(int((8.01 + decode_seconds) * 10) + 1)]
+    prefill = _phase(5.0, 30 * one_s, idle["energy_mj_end"], units=30, joules=30 * one_j)
+    generate = _phase(prefill["t1"], full_s, prefill["energy_mj_end"], units=1, joules=full_j)
+
+    def milliwatts(t):  # sampled power follows each phase's mean power
+        return 1000 * (80.0 if t < 5.0 else one_j / one_s if t < prefill["t1"] else full_j / full_s)
+
+    samples = [[t / 10, milliwatts(t / 10)] for t in range(int(generate["t1"] * 10) + 1)]
     return {"schema": protocol.RECORD_SCHEMA, "config_id": config_id, "trial": trial, "warmup": warmup,
-            "device": {"name": device_name, "uuid": uuid}, "workload": {},
+            "device": {"name": device_name, "uuid": uuid},
+            "workload": {"engine": "vllm", "vllm_version": "0.6.4.post1"},
             "phases": {} if status != "ok" else {"idle": idle, "prefill": prefill, "generate": generate},
             "samples": samples, "status": status, "error": None if status == "ok" else "boom"}
 
@@ -240,6 +250,10 @@ def test_board_comparison_counts_spread_other_seed_and_pairings(tmp_path):
     assert len(runs) == 8 * 2  # prefill and decode for every verified run, of the plan's model only
     decode_run = next(r for r in runs if r["gpu_uuid"] == "h3" and r["phase"] == "decode")
     assert float(decode_run["power_w"]) == pytest.approx(300.0) and float(decode_run["s_per_unit"]) == pytest.approx(0.1)
+    # Prefill is the 0.11 s, 35 J one-token call minus one 0.1 s, 30 J decode step.
+    prefill_run = next(r for r in runs if r["gpu_uuid"] == "h3" and r["phase"] == "prefill")
+    assert float(prefill_run["s_per_unit"]) == pytest.approx(0.01)
+    assert float(prefill_run["j_per_unit"]) == pytest.approx(5.0)
     assert {r["trials"] for r in runs} == {"2"} and "wrong-device" not in {r["gpu_uuid"] for r in runs}
     decode = next(r for r in csv.DictReader(io.StringIO(summary)) if r["phase"] == "decode")
     # Seed 1: H100 at 30, 31 and 32 J, A100 at 31, 33 and 34 J. Seed 2: H100 at 40 J, A100 at 32 J.
@@ -605,8 +619,12 @@ def test_analysis_compares_board_energy_with_rated_power_accounting(measured_roo
     assert 0.9 < float(decode["sampled_over_counter"]) <= 1.0
     model_s = analysis.modeled_seconds(_plan(), _plan()["configs"][0], "decode")
     assert float(decode["rated_modeled_time_j_per_unit"]) == pytest.approx(700 * model_s, rel=1e-5)
+    # A one-token call is 0.11 s and 40 J, so one prefill is that minus one 0.1 s, 35 J decode step.
     prefill = rows[0]
-    assert float(prefill["measured_j_per_unit"]) == pytest.approx(500 * 3 / 300)
+    assert float(prefill["measured_s_per_unit"]) == pytest.approx(0.01)
+    assert float(prefill["measured_j_per_unit"]) == pytest.approx(5.0)
+    assert float(prefill["measured_power_w"]) == pytest.approx(500.0)
+    assert prefill["units_per_trial"] == "30"
     assert provenance["runs_excluded"] == [] and provenance["rows"] == 2
     assert decode["runs"] == "1" and decode["gpus"] == "1"
     assert float(decode["counter_refresh_ms"]) == pytest.approx(100.0)
@@ -685,13 +703,77 @@ def test_decode_is_the_generation_minus_its_prefill():
     record = _decode_record(1)
     config = _plan()["configs"][0]
     decode = protocol.reported_summary(record, "decode", config)
-    # 10.01 s and 3505 J per generation, minus one 0.01 s, 5 J prefill, over 100 steps.
+    # 10.11 s and 3540 J per generation, minus one 0.11 s, 40 J one-token generation, over 100 steps.
+    # Both generations run one extra step after their last token, so it cancels.
     assert decode["units"] == 100
     assert decode["seconds"] / decode["units"] == pytest.approx(0.1)
     assert decode["energy_j"] / decode["units"] == pytest.approx(35.0)
     short = _decode_record(1, decode_seconds=-0.005)  # a generation faster than its own prefill
     with pytest.raises(ValueError, match="cannot be derived"):
         protocol.reported_summary(short, "decode", config)
+
+
+def test_prefill_is_the_one_token_generation_minus_one_decode_step():
+    plan, config = _plan(), _plan()["configs"][0]
+    record = _decode_record(1)
+    one = protocol.reported_summary(record, "prefill", config)
+    assert one["seconds"] / one["units"] == pytest.approx(0.11)  # the recorded call includes the extra step
+    prefill = analysis.trial_summary(plan, record, "prefill", config)
+    assert prefill["units"] == 30
+    assert prefill["seconds"] / prefill["units"] == pytest.approx(0.01)
+    assert prefill["energy_j"] / prefill["units"] == pytest.approx(5.0)
+    assert prefill["avg_power_w"] == pytest.approx(500.0)
+    assert 0.8 < prefill["sampled_energy_j"] / prefill["energy_j"] < 1.2
+    # Decode is the protocol's own summary.
+    assert analysis.trial_summary(plan, record, "decode", config) == protocol.reported_summary(record, "decode", config)
+
+
+def test_prefill_keeps_the_one_token_generation_when_vllm_runs_no_extra_step():
+    config = _plan()["configs"][0]
+    record = _decode_record(1)
+    settings = {"enforce_eager": True, "disable_async_output_proc": True, "pipeline_parallel_size": 2,
+                "speculative_model": "draft-model", "device": "cpu", "task": "embedding"}
+    for setting, value in settings.items():
+        plan = _plan()
+        plan["workloads"]["llama"]["vllm"][setting] = value
+        assert analysis.extra_decode_steps(plan, config) == 0
+        prefill = analysis.trial_summary(plan, record, "prefill", config)
+        assert prefill == protocol.reported_summary(record, "prefill", config)
+    assert analysis.extra_decode_steps(_plan(), config) == 1
+    for setting, value in {"pipeline_parallel_size": None, "device": "cuda", "num_scheduler_steps": 1}.items():
+        plan = _plan()
+        plan["workloads"]["llama"]["vllm"][setting] = value
+        assert analysis.extra_decode_steps(plan, config) == 1
+    plan = _plan()
+    plan["workloads"]["llama"]["vllm"].update(enforce_eager=True, device="tpu")  # eager mode keeps it on there
+    assert analysis.extra_decode_steps(plan, config) == 1
+
+
+def test_prefill_is_refused_where_the_extra_step_is_not_known():
+    config = _plan()["configs"][0]
+    plan = _plan()
+    plan["workloads"]["llama"]["vllm"]["num_scheduler_steps"] = 8
+    with pytest.raises(ValueError, match="num_scheduler_steps"):
+        analysis.trial_summary(plan, _decode_record(1), "prefill", config)
+    for version in ("0.7.0", None):
+        record = _decode_record(1)
+        record["workload"]["vllm_version"] = version
+        with pytest.raises(ValueError, match="known only for vLLM 0.6.4.post1"):
+            analysis.trial_summary(_plan(), record, "prefill", config)
+        # Decode needs no correction, so it does not depend on the version.
+        assert analysis.trial_summary(_plan(), record, "decode", config)["units"] == 100
+
+
+def test_prefill_cannot_be_derived_from_a_one_token_call_shorter_than_a_decode_step():
+    plan, config = _plan(), _plan()["configs"][0]
+    short_time, short_energy = _decode_record(1), _decode_record(1)
+    one = short_time["phases"]["prefill"]
+    one["t1"] = one["t0"] + 0.05 * one["units"]  # 0.05 s per call, under the 0.1 s decode step
+    one = short_energy["phases"]["prefill"]
+    one["energy_mj_end"] = one["energy_mj_start"] + 30_000 * one["units"]  # 30 J per call, under 35 J
+    for record in (short_time, short_energy):
+        with pytest.raises(ValueError, match="prefill cannot be derived"):
+            analysis.trial_summary(plan, record, "prefill", config)
 
 
 def test_warmup_trials_are_never_averaged(measured_root):
@@ -901,7 +983,7 @@ class _FakeGenerate:
         self.started.append(config["id"])
         if config["batch"] > 1:
             raise RuntimeError("constructed load failure")
-        self.details = {"fake": True}
+        self.details = {"fake": True, "vllm_version": "0.6.4.post1"}
 
     def sync(self):
         pass

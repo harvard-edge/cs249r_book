@@ -6,9 +6,12 @@ manifest and the committed plan, and writes paper/data/gpu-energy/summary.csv
 and summary.provenance.json. Each row is one configuration and phase, per unit
 of work: one prefill, one decode step or one training step. A decode step is
 the difference between a full generation and a one-token generation, divided
-by ``output_tokens - 1``. Next to the measured board energy (counter, mean and
-95% t interval over trials) each row gives four estimates, all computed as
-``RunFootprintModel`` accelerator energy:
+by ``output_tokens - 1``. A prefill is a one-token generation minus one decode
+step, because vLLM's asynchronous output processing, on in every plan here,
+runs one extra decode step after every generation's last token (see
+``trial_summary``). Next to the measured board energy (counter,
+mean and 95% t interval over trials) each row gives four estimates, all
+computed as ``RunFootprintModel`` accelerator energy:
 
 * rated, measured time: registry TDP over the measured time.
 * rated, modeled time: registry TDP over the time ``ServingModel`` or
@@ -94,6 +97,77 @@ class RawRecordsMissing(FileNotFoundError):
             f"{root}: {len(runs)} run(s) list trials but have no {protocol.TRIALS_FILE} (first: {runs[0]}). "
             "Nothing was written or checked. Some tests keep their raw records outside the repository: "
             "see paper/data/README.md.")
+
+
+VLLM_VERSION = "0.6.4.post1"  # the only engine version whose extra decode step trial_summary takes out
+
+
+def extra_decode_steps(plan: dict, config: dict) -> int:
+    """Decode steps vLLM runs after a generation's last token: 1 with asynchronous output processing, else 0.
+
+    vLLM 0.6.4.post1 turns asynchronous output processing on by default. These engine settings turn it off:
+    ``enforce_eager`` on a CUDA device (``auto`` on the NVIDIA boards the runner measures),
+    ``disable_async_output_proc`` (``EngineArgs``), and a ``pipeline_parallel_size`` above 1, a
+    ``speculative_model``, a ``device`` other than CUDA, TPU, XPU or HPU, or the ``embedding`` task
+    (``ModelConfig.verify_async_output_proc``). The environment variable ``VLLM_USE_RAY_SPMD_WORKER`` also
+    turns it off, and the runner does not set it. Multi-step scheduling (``num_scheduler_steps`` above 1) is
+    refused, because it can change how many decode steps follow the last token. The correction also needs
+    each one-token generation to be one prefill step of the whole batch, which the plan rules keep (no
+    chunked prefill, the batch within ``max_num_seqs`` and ``max_num_batched_tokens``), and one sequence per
+    request, which the runner's sampling uses. Async output processing is off for a step with a request that
+    samples several sequences.
+    """
+    engine = plan["workloads"][config["workload"]].get("vllm", {})
+    device = engine.get("device") or "auto"
+    if (engine.get("num_scheduler_steps") or 1) > 1:
+        raise ValueError(f"{config['workload']}: vllm.num_scheduler_steps above 1 can change how many decode "
+                         "steps follow the last token, so prefill cannot be derived")
+    off = ((engine.get("enforce_eager") and device in ("auto", "cuda")) or engine.get("disable_async_output_proc")
+           or (engine.get("pipeline_parallel_size") or 1) > 1 or engine.get("speculative_model")
+           or device not in ("auto", "cuda", "tpu", "xpu", "hpu") or engine.get("task") == "embedding")
+    return 0 if off else 1
+
+
+def trial_summary(plan: dict, record: dict, phase: str, config: dict) -> dict:
+    """One trial's summary of a reported phase, with vLLM's extra decode step taken out of prefill.
+
+    ``gpu_energy_protocol.reported_summary`` returns the recorded one-token generations as ``prefill``
+    and derives ``decode`` from them. With asynchronous output processing on, vLLM checks whether a
+    request has finished one engine step late, so every generation runs one more decode step after its
+    last token and discards that token (``vllm/core/scheduler.py``: "an extra decode run is done to
+    process the final tokens"). A one-token generation is then one prefill plus one decode step, and a
+    full generation is one prefill plus ``output_tokens`` decode steps. The extra step cancels in the
+    protocol's decode. Here it is taken out of prefill: one prefill is the one-token generation minus
+    one decode step of the same trial, in time, counter energy and sampled energy. It still includes the
+    engine's work per call. A record from any other vLLM version is refused.
+
+    The extra step runs at the shortest context of the generation, and the decode step is a mean over
+    the whole generation. Where decode cost grows with context, the subtraction slightly overstates
+    the extra step.
+    """
+    summary = protocol.reported_summary(record, phase, config)
+    if phase != "prefill":
+        return summary
+    version = (record.get("workload") or {}).get("vllm_version")
+    if version != VLLM_VERSION:
+        raise ValueError(f"{record.get('config_id')} trial {record.get('trial')}: recorded with vLLM {version}, "
+                         f"and the extra decode step is known only for vLLM {VLLM_VERSION}")
+    extra = extra_decode_steps(plan, config)
+    if not extra:
+        return summary
+    decode = protocol.reported_summary(record, "decode", config)
+
+    def total(key):
+        if summary[key] is None or decode[key] is None:
+            return None
+        return summary[key] - extra * decode[key] / decode["units"] * summary["units"]
+
+    seconds, joules = total("seconds"), total("energy_j")
+    if seconds <= 0 or joules <= 0:
+        raise ValueError(f"{record.get('config_id')} trial {record.get('trial')}: a one-token generation does "
+                         "not outlast one decode step, so prefill cannot be derived")
+    return {"seconds": seconds, "energy_j": joules, "sampled_energy_j": total("sampled_energy_j"),
+            "avg_power_w": joules / seconds, "units": summary["units"]}
 
 
 def resolve(path: str):
@@ -342,7 +416,7 @@ def summarize(root: Path = DATA) -> tuple[str, dict, str]:
         limits = sorted({run_info[name]["power_limit_w"] for name in sources[config["id"]]} - {None})
         power_limits = "/".join(fmt(limit) for limit in limits)
         for phase in protocol.REPORTED[workload["kind"]]:
-            summaries = [protocol.reported_summary(r, phase, config) for r in trials]
+            summaries = [trial_summary(plan, r, phase, config) for r in trials]
             sec, sec_ci, n = protocol.mean_ci95(s["seconds"] / s["units"] for s in summaries)
             joule, joule_ci, _ = protocol.mean_ci95(s["energy_j"] / s["units"] for s in summaries)
             power, power_ci, _ = protocol.mean_ci95(s["avg_power_w"] for s in summaries)
@@ -402,6 +476,10 @@ def summarize(root: Path = DATA) -> tuple[str, dict, str]:
                          "(added after measurement, once the two A100 boards differed by more than the trial "
                          "intervals)",
         "boundary": plan["boundary"],
+        "prefill": "one-token generation minus extra_decode_steps decode steps of the same trial: vLLM "
+                   "0.6.4.post1's asynchronous output processing, on unless the plan's engine settings turn "
+                   "it off, runs one extra decode step after every generation's last token. Decode, the "
+                   "difference of the two generations, needs no correction.",
         "estimates": "RunFootprintModel accelerator energy, it_ratio=1, pue=1, at two device powers: registry "
                      "TDP, and Engine.solve's proportional rule TDP x (idle + dynamic x utilization). Modeled "
                      "time from ServingModel (prefill: ttft at seq_len=prompt_tokens, decode: itl at the plan's "

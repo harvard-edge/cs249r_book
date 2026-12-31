@@ -55,7 +55,7 @@ The plans declared four questions. The answers:
    2193's is 0.990–1.008 on average for each GPU and configuration, and
    0.961–1.032 for single boards. 64 of the 72 decode pairs are within 2%,
    and seed 2198 is lower in 31 of the 72. In prefill the averages are
-   0.991–1.013, and in ResNet-50 training 0.991–0.998.
+   0.989–1.016, and in ResNet-50 training 0.991–0.998.
 2. **The order.** Averaged over each container's six decode configurations,
    the second run used 0.4% less decode energy than the first (standard error
    0.2% over the 12 containers), and less in 9 of the 12. Most of that comes
@@ -106,4 +106,5 @@ PYTHONPATH=. python paper/scripts/compare_gpu_energy_seeds.py
 The committed runs came from the first command on 2026-11-19, after both plans
 were written, and from the same command with `--devices A100 --repeats 1`
 for the replacement container. The protocol, the boundary and the summary
-columns are described in `../gpu-energy/README.md`.
+columns are described in `../gpu-energy/README.md`, and so is the correction of
+2026-12-31 that takes vLLM's extra decode step out of every prefill row.
