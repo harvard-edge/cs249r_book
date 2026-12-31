@@ -6,7 +6,8 @@ official InferenceX results from its public API, from October 2025, with vLLM an
 H200, B200, MI300X and MI325X. They are used under Apache 2.0, and SemiAnalysis confirmed by email that
 the license covers this data. Thanks to the InferenceX team. The study uses MLSys·im 0.3.3 at commit
 cf0eee281e. The plan, the code and the predictions without a fitted input were frozen before the
-comparison ran. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/40aec19b3dfd49172733c459b6d213a35d16a8ba/mlsysim/paper/data/serving-and-kernels) has them, with every result.
+comparison ran. The archive on Zenodo,
+[doi:10.5281/zenodo.25836215](https://doi.org/10.5281/zenodo.25836215), has them, with every result.
 
 ## One GPU: H200, B200, MI300X and MI325X
 
