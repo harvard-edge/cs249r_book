@@ -3,8 +3,9 @@
 MLSys·im predicts a kernel's time from two hardware numbers: memory bandwidth, and a compute rate scaled
 by an efficiency. This study measures both on 28 rented GPUs of six types, then checks how well the
 roofline predicts transformer kernels with the measured numbers. It uses MLSys·im 0.3.3 at commit
-cf0eee281e. This folder has the summary tables. The [archive commit](https://github.com/prawalpokharel/cs249r_book/tree/40aec19b3dfd49172733c459b6d213a35d16a8ba/mlsysim/paper/data/serving-and-kernels) has the plan, rules,
-predictions, scripts, per-run records and every result.
+cf0eee281e. This folder has the summary tables. The archive on Zenodo,
+[doi:10.5281/zenodo.25836215](https://doi.org/10.5281/zenodo.25836215), has the plan, rules, predictions,
+scripts, per-run records and every result.
 
 ## In short
 
