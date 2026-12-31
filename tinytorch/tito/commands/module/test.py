@@ -181,7 +181,7 @@ class ModuleTestCommand(BaseCommand):
             if result.stdout:
                 console.print(Text.from_ansi(result.stdout))
             if result.stderr and verbose:
-                console.print("[yellow]" + result.stderr + "[/yellow]")
+                console.print("[yellow]" + escape(result.stderr) + "[/yellow]")
 
             if result.returncode == 0:
                 return True, result.stdout
@@ -285,7 +285,7 @@ class ModuleTestCommand(BaseCommand):
             if result.stdout:
                 console.print(Text.from_ansi(result.stdout))
             if result.stderr and verbose:
-                console.print("[yellow]" + result.stderr + "[/yellow]")
+                console.print("[yellow]" + escape(result.stderr) + "[/yellow]")
 
             if result.returncode == 0:
                 return True, result.stdout
