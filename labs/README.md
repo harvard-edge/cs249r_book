@@ -332,6 +332,7 @@ Thanks to these wonderful people who helped build the labs!
     </tr>
     <tr>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/ningy904-debug"><img src="https://avatars.githubusercontent.com/u/230598091?v=4?v=4?s=80" width="80px;" alt="ningy904-debug"/><br /><sub><b>ningy904-debug</b></sub></a><br />🪲 🧑‍💻 🧪</td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/theharshyadhav"><img src="https://avatars.githubusercontent.com/u/272161845?v=4?v=4?s=80" width="80px;" alt="Harsh Yadav"/><br /><sub><b>Harsh Yadav</b></sub></a><br />🪲 🧑‍💻 🧪</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/asgalon"><img src="https://avatars.githubusercontent.com/u/45242704?v=4?v=4?s=80" width="80px;" alt="Peter Koellner"/><br /><sub><b>Peter Koellner</b></sub></a><br />🪲 🧑‍💻</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/salmanmkc"><img src="https://avatars.githubusercontent.com/u/32169182?v=4?v=4?s=80" width="80px;" alt="Salman Chishti"/><br /><sub><b>Salman Chishti</b></sub></a><br />🧑‍💻</td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Pratham-ja"><img src="https://avatars.githubusercontent.com/u/114498234?v=4?v=4?s=80" width="80px;" alt="Pratham Chaudhary"/><br /><sub><b>Pratham Chaudhary</b></sub></a><br />🧑‍💻</td>
