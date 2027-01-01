@@ -63,6 +63,7 @@ test('each provider offers its current models', () => {
     anthropic: ['claude-sonnet-5-6', 'claude-haiku-5-5'],
     openai: ['gpt-6-luna'],
     groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    atlascloud: ['deepseek-ai/deepseek-v4.1-flash', 'zai-org/glm-5.3-flash'],
     ollama: ['gemma3:4b', 'gemma3:1b', 'gemma3:270m'],
   });
   for (const spec of Object.values(BYOK_PROVIDERS)) assert.equal(spec.defaultModel, spec.presetModels[0]);
@@ -82,6 +83,8 @@ test('reader requests give built-in models low effort and room to think', () => 
     ['openrouter', 'openai/gpt-6-luna', { max_tokens: 2048, reasoning_effort: 'none' }],
     ['groq', 'openai/gpt-oss-120b', { max_tokens: 2048 }],
     ['groq', 'openai/gpt-oss-20b', { max_tokens: 2048 }],
+    ['atlascloud', 'deepseek-ai/deepseek-v4.1-flash', { max_tokens: 2048 }],
+    ['atlascloud', 'zai-org/glm-5.3-flash', { max_tokens: 2048 }],
     ['ollama', 'gemma3:4b', { max_tokens: 2048 }],
     ['ollama', 'gemma3:1b', { max_tokens: 2048 }],
     ['ollama', 'gemma3:270m', { max_tokens: 2048 }],

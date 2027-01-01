@@ -364,6 +364,8 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
   assert.equal(validateByokEndpoint('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions?key=leak', 'google-gemini').url, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
   assert.equal(validateByokEndpoint('https://api.anthropic.com/v1/messages', 'anthropic').host, 'api.anthropic.com');
   assert.equal(validateByokEndpoint('http://127.0.0.1:11434/api/generate', 'ollama').isLocal, true);
+  assert.equal(validateByokEndpoint('https://api.atlascloud.ai/v1/chat/completions', 'atlascloud').host, 'api.atlascloud.ai');
+  assert.throws(() => validateByokEndpoint('https://api.atlascloud.ai.evil.example/v1/chat/completions', 'atlascloud'), /not in the approved HTTPS provider allowlist/);
 
   // 2. Secret redaction
   const dirty = 'Failed with AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123456, sk-ant-api03-1234567890abcdef, sk-or-v1-abcdef0123456789, gsk_1234567890abcdefghij, and ?key=secret123';

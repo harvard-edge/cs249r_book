@@ -230,6 +230,7 @@ test('Focused Reader footer displays Free shared model status and connects/disco
     'OpenRouter (Gemini / Claude / GPT)',
     'OpenAI (gpt-6-luna)',
     'Groq (openai/gpt-oss-120b)',
+    'Atlas Cloud (deepseek-ai/deepseek-v4.1-flash)',
     'Local Ollama (gemma3:4b)',
   ]);
   await byokBox.locator('.reader-byok-provider').selectOption('anthropic');

@@ -79,6 +79,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
         'open-router': ['google/gemini-3.5-flash-lite', 'https://openrouter.ai/api/v1/chat/completions'],
         openai: ['gpt-6-luna', 'https://api.openai.com/v1/chat/completions'],
         groq: ['openai/gpt-oss-120b', 'https://api.groq.com/openai/v1/chat/completions'],
+        atlascloud: ['deepseek-ai/deepseek-v4.1-flash', 'https://api.atlascloud.ai/v1/chat/completions'],
         ollama: ['gemma3:4b', 'http://localhost:11434/api/generate'],
       },
     });

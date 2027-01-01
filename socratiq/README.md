@@ -85,7 +85,7 @@ flowchart TB
   GW --> SharedModels["Groq via server key (120b Reader / 20b Study)"]
 
   Mode -->|"Yes (cloud provider)"| Direct["Direct Browser HTTPS (key sent only to chosen host)"]
-  Direct --> Cloud["Google Gemini, Anthropic Claude, OpenAI, OpenRouter, Groq, or Custom HTTPS"]
+  Direct --> Cloud["Google Gemini, Anthropic Claude, OpenAI, OpenRouter, Groq, Atlas Cloud, or Custom HTTPS"]
 
   Mode -->|"Yes (local model)"| Local["Keyless Loopback HTTP"]
   Local --> Ollama["Local Ollama (localhost / 127.0.0.1)"]
@@ -120,7 +120,7 @@ Focused Reader uses `openai/gpt-oss-120b` by default; Study Tools use `openai/gp
 | **Isolated from book servers** | Personal keys go directly from the browser to the chosen provider endpoint (and never to loopback Ollama). Every BYOK request rejects `mlsysbook.ai`, `*.github.io`, and any `/api/socratiq` URL (`isForbiddenGatewayHost`), strips URL credentials and `?key=` / `?api_key=` query parameters, and never falls back to the shared gateway while BYOK is on. |
 | **Session-only by default & 1-click OpenRouter PKCE** | Keys live in tab `sessionStorage` unless the learner checks **Remember key on this browser**. One-click **OpenRouter sign-in (OAuth PKCE)** creates a session-only key in `sessionStorage` without overwriting any previously remembered persistent key. Same-origin scripts can read browser storage, so remember keys only on trusted sites and private devices. |
 | **Blocked persistence on preview & multi-tenant hosts** | **Remember key** (`localStorage`) is disabled in code and UI on shared suffixes—including the `harvard-edge.github.io` dev preview (`.github.io`, `.gitlab.io`, `.pages.dev`, `.netlify.app`, `.vercel.app`, `.web.app`, `.firebaseapp.com`)—where unrelated repos share origin storage. |
-| **HTTPS & loopback validation** | `validateByokEndpoint()` enforces an exact HTTPS host allowlist (`generativelanguage.googleapis.com`, `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `api.groq.com`) by default; when a user configures a custom endpoint, `https://` is required (`allowCustomHttps: true`) and shared between Study Tools and Focused Reader. Plain `http://` is restricted to keyless `localhost`, `127.0.0.1`, or `[::1]` (default local Ollama preset: `gemma3:4b` with `16,384`-token context on native `/api/generate`, plus `gemma3:1b` and `gemma3:270m`). |
+| **HTTPS & loopback validation** | `validateByokEndpoint()` enforces an exact HTTPS host allowlist (`generativelanguage.googleapis.com`, `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `api.groq.com`, `api.atlascloud.ai`) by default; when a user configures a custom endpoint, `https://` is required (`allowCustomHttps: true`) and shared between Study Tools and Focused Reader. Plain `http://` is restricted to keyless `localhost`, `127.0.0.1`, or `[::1]` (default local Ollama preset: `gemma3:4b` with `16,384`-token context on native `/api/generate`, plus `gemma3:1b` and `gemma3:270m`). |
 | **Pattern redaction & export exclusion** | `redactSecrets()` scrubs recognizable key patterns (`sk-*`, `AIza*`, `gsk_*`, `Bearer`, `?key=`) from error banners and logs. Settings keys are excluded from backups, plans, reports, share links, and saved chats—do not paste raw secrets into chat text. |
 | **Sanitized Markdown & Mermaid** | All streamed and restored replies pass through DOMPurify (blocking scripts, external images, iframes, and remote CSS `url(...)` / `@import`) and Mermaid `strict` mode with locked `themeCSS`. |
 
