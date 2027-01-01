@@ -64,6 +64,16 @@ export const BYOK_PROVIDERS = Object.freeze({
     portalUrl: 'https://console.groq.com/keys',
     portalLabel: 'Get Groq key ↗',
   }),
+  atlascloud: Object.freeze({
+    id: 'atlascloud',
+    label: 'Atlas Cloud (Direct API Key)',
+    shortLabel: 'Atlas Cloud',
+    endpoint: 'https://api.atlascloud.ai/v1/chat/completions',
+    defaultModel: 'deepseek-ai/deepseek-v4.1-flash',
+    presetModels: Object.freeze(['deepseek-ai/deepseek-v4.1-flash', 'zai-org/glm-5.3-flash']),
+    portalUrl: 'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=cs249r_book',
+    portalLabel: 'Get Atlas Cloud key ↗',
+  }),
   ollama: Object.freeze({
     id: 'ollama',
     label: 'Ollama (Local)',
@@ -220,6 +230,7 @@ const ALLOWED_HTTPS_KEY_HOSTS = new Set([
   'api.anthropic.com',
   'api.openai.com',
   'api.groq.com',
+  'api.atlascloud.ai',
 ]);
 
 const SHARED_PUBLIC_HOST_SUFFIXES = [

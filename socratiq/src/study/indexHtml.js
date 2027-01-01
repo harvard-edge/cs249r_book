@@ -575,6 +575,7 @@ export const htmlContent = `
             <option value="open-router">OpenRouter</option>
             <option value="openai">OpenAI</option>
             <option value="groq">Groq</option>
+            <option value="atlascloud">Atlas Cloud</option>
             <option value="ollama">Local Ollama</option>
           </select>
         </div>

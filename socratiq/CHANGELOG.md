@@ -39,7 +39,7 @@ Compared with the build of November 24, 2026:
 
 ### Personal AI models
 
-- Offer current models for personal keys: Gemini 3.5 Flash-Lite and 3.8 Flash, Claude Sonnet 5.6 and Haiku 5.5, GPT-6 Luna, and gpt-oss on Groq. The earlier built-in names have been retired or will be soon.
+- Offer current models for personal keys: Gemini 3.5 Flash-Lite and 3.8 Flash, Claude Sonnet 5.6 and Haiku 5.5, GPT-6 Luna, gpt-oss on Groq, and DeepSeek and GLM models on Atlas Cloud. The earlier built-in names have been retired or will be soon.
 - Move an older saved setting that names a retired built-in model to its replacement when it uses the provider's own address. Models on Ollama or a custom address keep their names, a free model is never replaced by a paid one, and a retired name you enter again stays.
 - Change the provider or address in Study Tools without losing your current service. The change takes effect once you enter a key or choose a local service. Until then, requests, saved settings and the reader keep what you had, and closing settings or choosing the old provider again brings it back.
 - Send a key only to the provider and address it was entered for. A new provider or address in Study Tools starts with an empty key field, and the reader keeps an address set in Study Tools when you change the model or key. The reader shows the host of that address above the key field. If another tab has removed that key or changed the address, the reader asks for it again before sending anything.
